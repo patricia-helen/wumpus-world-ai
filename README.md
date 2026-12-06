@@ -2,6 +2,12 @@
 
 Implementação de um agente inteligente híbrido baseado em conhecimento, inferência lógica proposicional, busca informada (**A\***) e aprendizado por reforço (**Q-Learning**) para resolução do problema clássico do **Mundo de Wumpus** em ambientes dinâmicos $N \times N$.
 
+# Mundo de Wumpus — Agente Inteligente Híbrido (IA)
+
+Implementação de um agente inteligente híbrido baseado em conhecimento, inferência lógica proposicional, busca informada (**A\***) e aprendizado por reforço (**Q-Learning**) para resolução do problema clássico do **Mundo de Wumpus** em ambientes dinâmicos $N \times N$.
+
+![Demonstração do Agente Híbrido no Mundo de Wumpus](docs/demo_agente.gif)
+
 ## Estrutura do Projeto
 
 - `assets/` — Sprites, ícones e recursos visuais
