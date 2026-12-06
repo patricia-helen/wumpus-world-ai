@@ -1,17 +1,29 @@
-# Mundo de Wumpus — Agente Inteligente (IA)
+# Mundo de Wumpus — Agente Inteligente Híbrido (IA)
 
-Implementação de um agente inteligente baseado em conhecimento e inferência probabilística para resolução do problema clássico do **Mundo de Wumpus** em ambientes dinâmicos $N \times N$.
+Implementação de um agente inteligente híbrido baseado em conhecimento, inferência lógica proposicional, busca informada (**A\***) e aprendizado por reforço (**Q-Learning**) para resolução do problema clássico do **Mundo de Wumpus** em ambientes dinâmicos $N \times N$.
+
+# Mundo de Wumpus — Agente Inteligente Híbrido (IA)
+
+Implementação de um agente inteligente híbrido baseado em conhecimento, inferência lógica proposicional, busca informada (**A\***) e aprendizado por reforço (**Q-Learning**) para resolução do problema clássico do **Mundo de Wumpus** em ambientes dinâmicos $N \times N$.
+
+![Demonstração do Agente Híbrido no Mundo de Wumpus](docs/demo_agente.gif)
 
 ## Estrutura do Projeto
 
 - `assets/` — Sprites, ícones e recursos visuais
-- `docs/` — Especificação oficial do trabalho (`especificacao-trabalho.md`), diagramas e métricas
-- `src/environment/` — Motor do mundo NxN (`world.py`), entidades (`entities.py`), geração procedural segura (`generator.py`) e simulações em lote (`metrics.py`)
-- `src/agent/` — Base de conhecimento (`knowledge_base.py`), motor de inferência lógico-probabilística (`inference.py`) e busca de caminhos (`pathfinding.py`)
-- `src/ui/` — Interface gráfica responsiva em Pygame (`renderer.py`, `components.py`), contrato de visualização (`view_state.py`) e demonstração (`demo.py`)
-- `src/main.py` — Ponto de entrada da aplicação
-- `tests/` — Suíte de testes automatizados com `pytest` (`test_environment.py`, `test_ui.py`, `test_agent.py`)
-- `CONTRACT.md` — Especificação rápida de chamadas entre Ambiente, Agente e Interface
+- `docs/` — Especificação oficial do trabalho (`especificacao-trabalho.md`), métricas consolidadas (`resultados_metricas.md`) e gráficos (`grafico_desempenho.png`)
+- `src/environment/` — Motor do mundo $N \times N$ (`world.py`), entidades (`entities.py`), geração procedural (`generator.py`) e métricas do ambiente (`metrics.py`)
+- `src/agent/` — Módulo do Agente Híbrido em português:
+  - `conhecimento.py` — Base de conhecimento (`BaseConhecimento`), fatos por célula e cálculo de risco
+  - `inferencia.py` — Motor de inferência lógica proposicional (`MotorInferencia`) e extração de estado abstrato
+  - `busca.py` — Planejamento de rotas seguras e retorno à saída com algoritmo **A\***
+  - `agente_hibrido.py` — Controlador principal (`AgenteHibridoWumpus`) integrando escudo lógico, A\* e desempate via Q-Learning
+  - `treinador.py` — Script de treinamento *headless* para geração e atualização da política em `tabela_q.json`
+- `src/ui/` — Interface gráfica responsiva em Pygame (`renderer.py`, `components.py`), contrato de visualização (`view_state.py`) e modo demonstração (`demo.py`)
+- `src/main.py` — Ponto de entrada da aplicação e camada adaptadora entre o agente (PT-BR) e o ambiente/UI
+- `src/avaliar_metricas.py` — Benchmark experimental *headless* (100 partidas por dimensão) com geração de tabela e gráficos em Matplotlib
+- `tests/` — Suíte de 138 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_ui.py`)
+- `CONTRACT.md` — Especificação rápida de chamadas e contratos entre Ambiente, Agente e Interface
 
 ## Configuração do Ambiente Local
 
@@ -28,12 +40,29 @@ Implementação de um agente inteligente baseado em conhecimento e inferência p
    - `pip install -r requirements.txt`
    - *Nota: O projeto utiliza `pygame-ce` (Community Edition) para compatibilidade com Python 3.12+, mantendo a importação padrão `import pygame`.*
 
-## Execução e Testes
+## Execução, Treinamento e Testes
 
-- **Executar a aplicação (modo demonstração atual):**
+- **Executar a interface gráfica com o Agente Híbrido (padrão $4 \times 4$ ou tamanho customizado):**
   `python src/main.py`
-- **Rodar todos os testes automatizados (modo headless):**
+  `python src/main.py --size 6`
+- **Executar no modo demonstração guiada:**
+  `python src/main.py --demo`
+- **Treinar a Tabela Q do agente (*headless*):**
+  `python -m src.agent.treinador`
+- **Gerar métricas experimentais e gráficos (100 partidas em $4 \times 4$, $6 \times 6$ e $8 \times 8$):**
+  `python src/avaliar_metricas.py`
+- **Rodar toda a suíte de testes automatizados (138 testes):**
   `pytest`
+
+## Resultados Experimentais (100 Partidas por Cenário)
+
+| Tabuleiro | Taxa de Vitória (%) | Taxa de Mortes (%) | Evacuação Segura (%) | Média de Passos | Pontuação Média |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **4x4** | 64.0% | 0.0% | 36.0% | 98.7 | +861.3 |
+| **6x6** | 41.0% | 1.0% | 58.0% | 153.5 | +451.9 |
+| **8x8** | 30.0% | 2.0% | 68.0% | 180.0 | +250.8 |
+
+![Gráfico de Desempenho do Agente Híbrido](docs/grafico_desempenho.png)
 
 ## Arquitetura e Isolamento de Informação
 
