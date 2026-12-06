@@ -1,0 +1,429 @@
+{
+  "False|False|2|0|True|False": {
+    "IR_A_DIREITA": -0.9997,
+    "PEGAR_OURO": 1893.1696,
+    "IR_A_ESQUERDA": -0.9636,
+    "ATIRAR_PARA_ESQUERDA": 1883.4778,
+    "SUBIR": 482.5953,
+    "ATIRAR_PARA_CIMA": 1586.6196
+  },
+  "True|False|0|2|True|False": {
+    "IR_A_ESQUERDA": 1896.1745,
+    "DESCER": -758.5249,
+    "PEGAR_OURO": 1892.5216,
+    "SUBIR": 1941.7396,
+    "IR_A_DIREITA": -630.4151,
+    "ATIRAR_PARA_CIMA": 1900.7983,
+    "ATIRAR_PARA_BAIXO": 1656.8934,
+    "ATIRAR_PARA_DIREITA": 1652.487
+  },
+  "False|False|1|0|True|False": {
+    "DESCER": -0.6279,
+    "IR_A_DIREITA": 6.0187,
+    "PEGAR_OURO": 1949.9994,
+    "SUBIR": 32.9871,
+    "IR_A_ESQUERDA": 139.1654,
+    "ATIRAR_PARA_ESQUERDA": 765.0266,
+    "ATIRAR_PARA_DIREITA": 292.0367,
+    "ATIRAR_PARA_BAIXO": 304.0476,
+    "ATIRAR_PARA_CIMA": 569.5403
+  },
+  "False|False|3|0|True|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "PEGAR_OURO": 1891.538,
+    "SUBIR": -0.9853,
+    "ATIRAR_PARA_CIMA": 904.9302
+  },
+  "False|True|1|0|True|False": {
+    "PEGAR_OURO": 1845.5757,
+    "ATIRAR_PARA_BAIXO": 342.4997,
+    "ATIRAR_PARA_DIREITA": 314.6071,
+    "ATIRAR_PARA_CIMA": 76.875
+  },
+  "False|True|1|0|True|True": {
+    "SUBIR": 903.2455,
+    "IR_A_ESQUERDA": 591.085
+  },
+  "False|False|0|0|True|True": {
+    "SUBIR": 937.9948,
+    "ESCALAR": 999.9997,
+    "IR_A_ESQUERDA": 948.6034
+  },
+  "False|True|0|2|True|False": {
+    "IR_A_ESQUERDA": 1924.0355,
+    "ATIRAR_PARA_CIMA": 1917.0029,
+    "DESCER": -174.6025,
+    "SUBIR": 1941.7396,
+    "IR_A_DIREITA": 408.5366,
+    "PEGAR_OURO": 1896.6662,
+    "ATIRAR_PARA_ESQUERDA": 1155.9361,
+    "ATIRAR_PARA_BAIXO": 1856.219,
+    "ATIRAR_PARA_DIREITA": 1878.5223
+  },
+  "False|False|3|0|False|False": {
+    "SUBIR": -0.9997,
+    "IR_A_ESQUERDA": -0.9997,
+    "PEGAR_OURO": 1405.2919
+  },
+  "False|False|1|0|False|False": {
+    "IR_A_DIREITA": 380.1849,
+    "DESCER": 75.0811,
+    "PEGAR_OURO": 1949.993,
+    "IR_A_ESQUERDA": 738.171,
+    "SUBIR": 426.4199
+  },
+  "True|False|0|0|False|False": {
+    "IR_A_ESQUERDA": 1844.3315,
+    "PEGAR_OURO": 1893.4296,
+    "SUBIR": 1842.0601,
+    "DESCER": 1715.6161,
+    "IR_A_DIREITA": 1851.2646
+  },
+  "True|False|1|1|False|False": {
+    "IR_A_ESQUERDA": -0.9945,
+    "IR_A_DIREITA": -0.9997,
+    "PEGAR_OURO": 1891.3467,
+    "DESCER": -0.6795
+  },
+  "False|False|2|0|False|False": {
+    "IR_A_ESQUERDA": 206.7056,
+    "IR_A_DIREITA": -0.9997,
+    "PEGAR_OURO": 1845.7874,
+    "SUBIR": 693.2908
+  },
+  "True|False|0|0|False|True": {
+    "SUBIR": 933.9275,
+    "IR_A_ESQUERDA": 940.5443,
+    "IR_A_DIREITA": 933.7903,
+    "DESCER": 931.2313
+  },
+  "False|False|0|0|False|True": {
+    "SUBIR": 923.4282,
+    "IR_A_ESQUERDA": 938.0307,
+    "ESCALAR": 999.9997
+  },
+  "True|True|1|2|True|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "SUBIR": -0.8972,
+    "PEGAR_OURO": 1571.3476
+  },
+  "True|True|0|2|True|False": {
+    "SUBIR": 1941.7396,
+    "DESCER": -57.2517,
+    "IR_A_ESQUERDA": 1941.7394,
+    "ATIRAR_PARA_CIMA": 1958.5106,
+    "IR_A_DIREITA": -579.0776,
+    "ATIRAR_PARA_ESQUERDA": 111.2589,
+    "PEGAR_OURO": 1894.2395,
+    "ATIRAR_PARA_DIREITA": 1887.4315,
+    "ATIRAR_PARA_BAIXO": 1842.0999
+  },
+  "False|False|0|0|True|False": {
+    "SUBIR": 1941.7396,
+    "DESCER": 1843.6523,
+    "IR_A_DIREITA": 1843.6487,
+    "IR_A_ESQUERDA": 1941.7396,
+    "ATIRAR_PARA_DIREITA": 2044.9893,
+    "PEGAR_OURO": 1939.2489,
+    "ATIRAR_PARA_BAIXO": 772.999
+  },
+  "False|False|2|0|True|True": {
+    "SUBIR": 930.3628,
+    "IR_A_ESQUERDA": 940.5934
+  },
+  "False|False|1|0|True|True": {
+    "SUBIR": 910.9036,
+    "IR_A_ESQUERDA": 948.5367,
+    "ESCALAR": 999.9997
+  },
+  "True|False|1|0|False|False": {
+    "IR_A_DIREITA": -0.9968,
+    "IR_A_ESQUERDA": 145.8205,
+    "PEGAR_OURO": 1901.5491,
+    "SUBIR": -0.7276,
+    "DESCER": 704.038
+  },
+  "False|True|0|0|True|False": {
+    "PEGAR_OURO": 1897.9779,
+    "ATIRAR_PARA_BAIXO": 1855.8741,
+    "ATIRAR_PARA_DIREITA": 1856.2823,
+    "ATIRAR_PARA_CIMA": 769.7829,
+    "ATIRAR_PARA_ESQUERDA": 641.1628
+  },
+  "False|True|0|0|True|True": {
+    "SUBIR": 941.4175,
+    "IR_A_ESQUERDA": 946.2313
+  },
+  "True|False|0|1|True|True": {
+    "IR_A_ESQUERDA": 945.0013,
+    "SUBIR": 945.3388,
+    "IR_A_DIREITA": 440.0665,
+    "DESCER": 453.616
+  },
+  "True|False|0|0|True|True": {
+    "SUBIR": 939.1865,
+    "IR_A_ESQUERDA": 948.9596,
+    "IR_A_DIREITA": 366.1953,
+    "DESCER": 263.3475
+  },
+  "True|False|1|2|True|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "PEGAR_OURO": 1854.25,
+    "SUBIR": -0.9992
+  },
+  "True|False|0|0|True|False": {
+    "SUBIR": 1940.1246,
+    "IR_A_ESQUERDA": 1874.8301,
+    "DESCER": 1852.9311,
+    "PEGAR_OURO": 1901.3788,
+    "IR_A_DIREITA": 1833.9182,
+    "ATIRAR_PARA_BAIXO": 532.5938,
+    "ATIRAR_PARA_DIREITA": 298.6161
+  },
+  "True|False|0|1|True|False": {
+    "SUBIR": 1941.6652,
+    "IR_A_ESQUERDA": 1904.7054,
+    "IR_A_DIREITA": 257.7059,
+    "PEGAR_OURO": 1898.5238,
+    "DESCER": 4.8959,
+    "ATIRAR_PARA_CIMA": 1956.8368,
+    "ATIRAR_PARA_DIREITA": 486.226
+  },
+  "True|False|0|2|True|True": {
+    "IR_A_ESQUERDA": 943.9076,
+    "SUBIR": 922.1785,
+    "IR_A_DIREITA": 247.1718
+  },
+  "False|True|1|2|True|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "PEGAR_OURO": 1767.9283,
+    "SUBIR": -0.9463
+  },
+  "True|False|0|2|False|False": {
+    "IR_A_ESQUERDA": 1734.9437,
+    "SUBIR": 1851.4991,
+    "PEGAR_OURO": 1809.4633,
+    "DESCER": 107.4256,
+    "IR_A_DIREITA": -36.9405
+  },
+  "False|False|0|0|False|False": {
+    "SUBIR": 1749.216,
+    "DESCER": 1687.0659,
+    "IR_A_DIREITA": 1799.6804,
+    "IR_A_ESQUERDA": 1824.8979,
+    "PEGAR_OURO": 1949.9994,
+    "ESCALAR": 1851.4991
+  },
+  "True|False|0|1|False|False": {
+    "IR_A_ESQUERDA": 1851.4979,
+    "DESCER": 475.7788,
+    "PEGAR_OURO": 1895.815,
+    "SUBIR": 1680.8486,
+    "IR_A_DIREITA": 1223.7311
+  },
+  "True|False|1|0|True|False": {
+    "IR_A_DIREITA": -0.9997,
+    "IR_A_ESQUERDA": 5.0365,
+    "PEGAR_OURO": 1900.114,
+    "ATIRAR_PARA_ESQUERDA": 1694.4005,
+    "DESCER": 207.4231,
+    "SUBIR": -0.478
+  },
+  "True|False|1|2|False|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "PEGAR_OURO": 1468.5262,
+    "SUBIR": -0.9797
+  },
+  "True|False|0|1|False|True": {
+    "IR_A_ESQUERDA": 924.8646,
+    "SUBIR": 945.6855,
+    "DESCER": 934.2075,
+    "IR_A_DIREITA": 870.8373
+  },
+  "False|False|1|0|False|True": {
+    "IR_A_ESQUERDA": 937.4232,
+    "SUBIR": 822.8126,
+    "ESCALAR": 999.9941
+  },
+  "True|False|1|1|True|False": {
+    "IR_A_ESQUERDA": -0.9997,
+    "IR_A_DIREITA": -0.9997,
+    "PEGAR_OURO": 1885.0229
+  },
+  "False|False|3|0|True|True": {
+    "SUBIR": 947.2305
+  },
+  "True|False|1|0|False|True": {
+    "SUBIR": 948.9994,
+    "IR_A_ESQUERDA": 934.9913
+  },
+  "True|True|1|0|True|False": {
+    "ATIRAR_PARA_BAIXO": 199.9991,
+    "PEGAR_OURO": 824.361
+  },
+  "False|False|2|0|False|True": {
+    "SUBIR": 832.9999,
+    "IR_A_ESQUERDA": 889.9005,
+    "DESCER": 126.3745
+  },
+  "True|False|1|0|True|True": {
+    "SUBIR": 948.7856,
+    "IR_A_ESQUERDA": 366.1794
+  },
+  "True|False|1|2|False|True": {
+    "SUBIR": 847.4808
+  },
+  "True|True|0|0|True|False": {
+    "ATIRAR_PARA_BAIXO": 1372.1578,
+    "ATIRAR_PARA_CIMA": 1028.1939,
+    "PEGAR_OURO": 1870.9874,
+    "ATIRAR_PARA_DIREITA": 1073.0273,
+    "ATIRAR_PARA_ESQUERDA": 55.5
+  },
+  "True|False|0|2|False|True": {
+    "IR_A_DIREITA": 697.843,
+    "IR_A_ESQUERDA": 870.2441,
+    "SUBIR": 863.4643,
+    "DESCER": 365.4031
+  },
+  "False|True|0|2|True|True": {
+    "IR_A_ESQUERDA": 946.2789,
+    "SUBIR": 919.8267,
+    "IR_A_DIREITA": 142.35,
+    "DESCER": 142.35
+  },
+  "False|True|1|2|True|True": {
+    "SUBIR": 805.8965
+  },
+  "True|True|0|0|True|True": {
+    "IR_A_ESQUERDA": 931.269,
+    "SUBIR": 919.3683,
+    "IR_A_DIREITA": 263.3475,
+    "DESCER": 263.3475
+  },
+  "False|True|0|1|True|False": {
+    "ATIRAR_PARA_CIMA": 1172.4801,
+    "PEGAR_OURO": 1588.4351,
+    "ATIRAR_PARA_ESQUERDA": 166.5313
+  },
+  "True|False|1|1|False|True": {
+    "SUBIR": 947.7829,
+    "IR_A_ESQUERDA": 142.35
+  },
+  "False|False|3|0|False|True": {
+    "SUBIR": 415.4579,
+    "IR_A_ESQUERDA": 341.9781
+  },
+  "False|True|0|3|True|False": {
+    "SUBIR": -0.15,
+    "DESCER": -0.2775,
+    "IR_A_ESQUERDA": 253.1102,
+    "IR_A_DIREITA": -0.15
+  },
+  "True|False|1|2|True|True": {
+    "SUBIR": 860.9774
+  },
+  "True|False|1|1|True|True": {
+    "SUBIR": 947.0261
+  },
+  "False|True|0|1|True|True": {
+    "IR_A_ESQUERDA": 866.0935,
+    "SUBIR": 453.6155
+  },
+  "True|True|1|2|True|True": {
+    "SUBIR": 878.5355
+  },
+  "True|True|0|2|True|True": {
+    "IR_A_ESQUERDA": 943.1108,
+    "SUBIR": 876.2842,
+    "IR_A_DIREITA": 263.3475
+  },
+  "True|True|0|1|True|False": {
+    "ATIRAR_PARA_ESQUERDA": 111.2589,
+    "PEGAR_OURO": 150.0
+  },
+  "True|True|1|0|True|True": {
+    "SUBIR": 591.085
+  },
+  "True|True|0|1|True|True": {
+    "SUBIR": 142.35
+  },
+  "True|False|0|3|False|False": {
+    "SUBIR": 699.8255,
+    "DESCER": -0.15,
+    "IR_A_DIREITA": -150.0
+  },
+  "True|True|0|2|False|False": {
+    "IR_A_DIREITA": -961.2405,
+    "IR_A_ESQUERDA": 1851.4991,
+    "DESCER": -576.3038,
+    "SUBIR": 1851.4991,
+    "PEGAR_OURO": 150.0
+  },
+  "False|True|0|2|False|False": {
+    "IR_A_DIREITA": -348.3793,
+    "IR_A_ESQUERDA": 1851.4991,
+    "DESCER": -620.3024,
+    "SUBIR": 1851.491,
+    "PEGAR_OURO": 421.1399
+  },
+  "False|True|0|0|False|True": {
+    "SUBIR": 931.4857,
+    "IR_A_ESQUERDA": 935.8273,
+    "DESCER": 142.35,
+    "IR_A_DIREITA": 142.3142
+  },
+  "False|True|0|0|False|False": {
+    "DESCER": 1743.0196,
+    "IR_A_DIREITA": 1719.8929,
+    "IR_A_ESQUERDA": 1022.0408,
+    "SUBIR": 1343.8897,
+    "PEGAR_OURO": 811.5679
+  },
+  "True|True|0|0|False|False": {
+    "IR_A_DIREITA": 1153.039,
+    "PEGAR_OURO": 186.4657,
+    "DESCER": 1238.3306,
+    "IR_A_ESQUERDA": 506.7724
+  },
+  "True|True|0|0|False|True": {
+    "IR_A_ESQUERDA": 644.7722,
+    "DESCER": 255.8998,
+    "IR_A_DIREITA": 133.6301,
+    "SUBIR": 263.3475
+  },
+  "False|True|0|1|False|False": {
+    "IR_A_DIREITA": 860.8792,
+    "DESCER": 199.9068,
+    "PEGAR_OURO": 1102.3135,
+    "IR_A_ESQUERDA": 714.4254,
+    "SUBIR": 917.0136
+  },
+  "True|True|0|1|False|False": {
+    "DESCER": 264.6244,
+    "IR_A_DIREITA": -0.3859,
+    "PEGAR_OURO": 150.0
+  },
+  "False|True|1|0|False|False": {
+    "PEGAR_OURO": 150.0
+  },
+  "False|True|1|0|False|True": {
+    "SUBIR": 142.35
+  },
+  "False|True|0|1|False|True": {
+    "SUBIR": 683.2031,
+    "IR_A_ESQUERDA": 453.6046,
+    "IR_A_DIREITA": 142.35
+  },
+  "True|True|0|2|False|True": {
+    "IR_A_ESQUERDA": 133.0689
+  },
+  "False|True|0|2|False|True": {
+    "SUBIR": 133.7692,
+    "DESCER": 116.1533,
+    "IR_A_ESQUERDA": 142.3429
+  },
+  "True|True|0|1|False|True": {
+    "DESCER": 142.3402
+  }
+}
