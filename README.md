@@ -16,11 +16,11 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
   - `agente_hibrido.py` — Controlador principal (`AgenteHibridoWumpus`) integrando escudo lógico, A\* e desempate via Q-Learning
   - `estrategia_cautelosa.py` — Estratégia de impasse opcional (sonda com a flecha ou evacua, sem entrar em célula não provada segura) e detector de ciclos de movimentação
   - `treinador.py` — Script de treinamento *headless* para geração e atualização da política em `tabela_q.json`
-- `src/ui/` — Interface gráfica responsiva em Pygame (`renderer.py`, `components.py`), contrato de visualização (`view_state.py`) e modo demonstração (`demo.py`)
+- `src/ui/` — Interface gráfica responsiva em Pygame (`renderer.py`, `components.py`), painel de configuração da partida (`match_config.py`), contrato de visualização (`view_state.py`) e modo demonstração (`demo.py`)
 - `src/main.py` — Ponto de entrada da aplicação e camada adaptadora entre o agente (PT-BR) e o ambiente/UI
 - `src/avaliar_metricas.py` — Benchmark experimental *headless* (100 partidas por dimensão) com geração de tabela e gráficos em Matplotlib
 - `src/gerar_gif.py` — Gera o GIF de demonstração (`docs/demo_agente.gif`) a partir de uma partida real
-- `tests/` — Suíte de 289 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_estrategia_cautelosa.py`, `test_integracao.py`, `test_ui.py`)
+- `tests/` — Suíte de 344 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_estrategia_cautelosa.py`, `test_integracao.py`, `test_ui.py`, `test_ui_config.py`)
 - `CONTRACT.md` — Especificação rápida de chamadas e contratos entre Ambiente, Agente e Interface
 
 ## Configuração do Ambiente Local
@@ -46,13 +46,14 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
   `python src/main.py --size 6 --wumpus 2 --seed 9 --max-steps 250`
 - **Executar com a estratégia de impasse cautelosa (experimental; o padrão é `original`):**
   `python src/main.py --size 6 --wumpus 2 --estrategia cautelosa`
+- **Configurar a partida pela interface:** botão **Configurar** (tecla `C`) — tamanho, quantidade de Wumpus, estratégia, velocidade e semente; as escolhas valem ao clicar em **Iniciar nova partida**.
 - **Executar no modo demonstração guiada:**
   `python src/main.py --demo`
 - **Treinar a Tabela Q do agente (*headless*):**
   `python -m src.agent.treinador`
 - **Gerar métricas experimentais e gráficos (100 partidas em $4 \times 4$, $6 \times 6$ e $8 \times 8$):**
   `python src/avaliar_metricas.py`
-- **Rodar toda a suíte de testes automatizados (289 testes):**
+- **Rodar toda a suíte de testes automatizados (344 testes):**
   `pytest`
 
 ## Resultados Experimentais (100 Partidas por Cenário)

@@ -14,6 +14,7 @@ if str(RAIZ) not in sys.path:
 
 from src.agent.estrategia_cautelosa import ESTRATEGIAS_IMPASSE, criar_agente  # noqa: E402
 from src.environment.world import World  # noqa: E402
+from src.ui.match_config import MatchConfig  # noqa: E402
 from src.ui.renderer import WumpusApp  # noqa: E402
 from src.ui.view_state import Snapshot, agent_observation  # noqa: E402
 
@@ -36,8 +37,12 @@ TRADUZIR_ACAO_PARA_AMBIENTE = {
 class SimulacaoReal:
     """Conecta o World real e o AgenteHibridoWumpus ao protocolo SimulationSource da UI."""
 
-    label = "AGENTE HÍBRIDO · Lógica + Q-Learning"
+    label = "AGENTE HÍBRIDO · Estratégia original"
     is_mock = False
+    ROTULOS = {
+        "original": "AGENTE HÍBRIDO · Estratégia original",
+        "cautelosa": "AGENTE HÍBRIDO · Estratégia cautelosa",
+    }
 
     def __init__(self, tamanho: int = 4, num_wumpus: int = 1, seed: Optional[int] = None,
                  max_passos: int = LIMITE_PASSOS_PADRAO, estrategia: str = "original") -> None:
@@ -48,6 +53,9 @@ class SimulacaoReal:
         self._execucoes = 0
         self.mundo = World(size=tamanho, num_wumpus=num_wumpus, seed=seed)
         self.agente = criar_agente(estrategia)
+        self.estrategia = estrategia
+        self.label = self.ROTULOS[estrategia]
+        self.current_seed: Optional[int] = seed  # semente da partida exibida (reproduzível)
         self._percepcoes: dict = {}
         # Desfechos que o World não encerra sozinho: "gave_up" (ESCALAR sem ouro) e "timeout".
         self._desfecho: Optional[str] = None
@@ -59,6 +67,7 @@ class SimulacaoReal:
     def reset(self) -> Snapshot:
         seed_atual = None if self._seed_base is None else self._seed_base + self._execucoes
         self._execucoes += 1
+        self.current_seed = seed_atual
         self.mundo = World(size=self.tamanho, num_wumpus=self.num_wumpus, seed=seed_atual)
         self.agente.reiniciar(tamanho=self.tamanho, posicao_inicial=self.mundo.agent.pos)
         self._desfecho = None
@@ -97,6 +106,12 @@ class SimulacaoReal:
         return replace(snapshot, status=self._desfecho) if self._desfecho else snapshot
 
 
+def criar_fonte(config: MatchConfig, max_passos: int = LIMITE_PASSOS_PADRAO) -> SimulacaoReal:
+    """Nova partida configurada pela interface: ambiente, agente e base de conhecimento novos."""
+    return SimulacaoReal(tamanho=config.size, num_wumpus=config.wumpus, seed=config.seed,
+                         max_passos=max_passos, estrategia=config.strategy)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Mundo de Wumpus — Agente Inteligente Híbrido")
     parser.add_argument("--size", type=int, default=4, help="Dimensão N do tabuleiro (N >= 4)")
@@ -116,12 +131,15 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.demo:
         from src.ui.demo import DemoSimulation
-        fonte = DemoSimulation(size=args.size)
-    else:
-        fonte = SimulacaoReal(tamanho=args.size, num_wumpus=args.wumpus, seed=args.seed,
-                              max_passos=args.max_steps, estrategia=args.estrategia)
+        WumpusApp(DemoSimulation(size=args.size), step_interval=args.interval).run()
+        return 0
 
-    WumpusApp(fonte, step_interval=args.interval).run()
+    config = MatchConfig(size=args.size, wumpus=args.wumpus, strategy=args.estrategia,
+                         interval=args.interval, seed=args.seed)
+    fonte = SimulacaoReal(tamanho=args.size, num_wumpus=args.wumpus, seed=args.seed,
+                          max_passos=args.max_steps, estrategia=args.estrategia)
+    WumpusApp(fonte, step_interval=args.interval, config=config,
+              source_factory=lambda cfg: criar_fonte(cfg, args.max_steps)).run()
     return 0
 
 

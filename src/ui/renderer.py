@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import pygame
 
@@ -22,6 +22,7 @@ from .components import (
     draw_card, draw_check, draw_dashed_rect, draw_gold, draw_pill, draw_pit, draw_text,
     draw_wumpus, ease_out_cubic, fit_text, lerp, lerp_color, wrap_limited, wrap_text,
 )
+from .match_config import ConfigOverlay, MatchConfig, match_tags
 from .view_state import KnowledgeState, Position, SimulationSource, Snapshot
 
 WINDOW_TITLE = "Mundo de Wumpus — Agente Inteligente"
@@ -103,6 +104,11 @@ def compute_layout(width: int, height: int, size: int, legend_rows: int = 1) -> 
     return Layout(header, board, cell, legend, panel, compact)
 
 
+def content_area(layout: Layout) -> pygame.Rect:
+    """Região à esquerda do painel (tabuleiro + legenda), onde a configuração é sobreposta."""
+    return pygame.Rect(MARGIN, layout.panel.y, layout.panel.left - GAP - MARGIN, layout.panel.height)
+
+
 @dataclass
 class PanelLayout:
     status: pygame.Rect
@@ -169,6 +175,7 @@ class ViewOptions:
     source_label: str = ""
     is_mock: bool = False
     step_interval: float = 0.8
+    match_tags: Sequence[Tuple[str, Tuple[int, int, int]]] = ()  # resumo da partida no cabeçalho
 
 
 def format_seconds(value: float) -> str:
@@ -222,9 +229,10 @@ class Renderer:
     def _draw_header(self, surface: pygame.Surface, layout: Layout, snap: Snapshot, view: ViewOptions) -> None:
         f, rect = self.fonts, layout.header
         if layout.compact:
-            draw_text(surface, "Mundo de Wumpus", f.get(22, bold=True), Palette.TEXT, (rect.x, rect.centery), "midleft")
+            title = draw_text(surface, "Mundo de Wumpus", f.get(22, bold=True), Palette.TEXT,
+                              (rect.x, rect.centery), "midleft")
         else:
-            draw_text(surface, "Mundo de Wumpus", f.get(26, bold=True), Palette.TEXT, (rect.x, rect.y + 6))
+            title = draw_text(surface, "Mundo de Wumpus", f.get(26, bold=True), Palette.TEXT, (rect.x, rect.y + 6))
             draw_text(surface, "Agente baseado em conhecimento · visualização do mapa mental",
                       f.get(14), Palette.TEXT_MUTED, (rect.x, rect.y + 40))
 
@@ -237,8 +245,20 @@ class Renderer:
                              (right, rect.centery), "midright")
             right = pill.left - 10
         if view.source_label:
-            draw_pill(surface, view.source_label, f.get(13, bold=True),
-                      Palette.WARNING if view.is_mock else Palette.SUCCESS, (right, rect.centery), "midright")
+            pill = draw_pill(surface, view.source_label, f.get(13, bold=True),
+                             Palette.WARNING if view.is_mock else Palette.SUCCESS, (right, rect.centery), "midright")
+            right = pill.left - 10
+        self._draw_match_tags(surface, view.match_tags, title.right + 16, right, title.centery)
+
+    def _draw_match_tags(self, surface: pygame.Surface, tags: Sequence[Tuple[str, Tuple[int, int, int]]],
+                         left: int, right: int, cy: int) -> None:
+        """Etiquetas que não cabem entre o título e as pílulas são omitidas (sem sobreposição)."""
+        font = self.fonts.get(12, bold=True)
+        x = left
+        for text, color in tags:
+            if x + font.size(text)[0] + 20 > right:
+                break
+            x = draw_pill(surface, text, font, color, (x, cy), "midleft").right + 6
 
     # ------------------------------------------------------------------
     # Tabuleiro
@@ -631,6 +651,7 @@ class WumpusApp:
 
     KEYMAP = {
         pygame.K_SPACE: "toggle_run",
+        pygame.K_c: "configure",
         pygame.K_n: "step",
         pygame.K_RIGHT: "step",
         pygame.K_r: "reset",
@@ -650,16 +671,25 @@ class WumpusApp:
     CHARMAP = {"+": "faster", "-": "slower"}
 
     def __init__(self, source: SimulationSource, window_size: Tuple[int, int] = DEFAULT_WINDOW,
-                 step_interval: float = 0.8) -> None:
+                 step_interval: float = 0.8, config: Optional[MatchConfig] = None,
+                 source_factory: Optional[Callable[[MatchConfig], SimulationSource]] = None) -> None:
+        """``source_factory`` cria a fonte de uma nova partida configurada pela interface.
+
+        Sem ela (ex.: modo demonstração) o botão Configurar fica desabilitado.
+        """
         self.source = source
         self.window_size = window_size
         self.step_interval = step_interval
+        self.config = config
+        self.source_factory = source_factory
+        self.config_overlay: Optional[ConfigOverlay] = None
         self.renderer = Renderer()
         self.buttons = [
             Button("Iniciar", "toggle_run", "Espaço", variant="primary"),
             Button("Passo", "step", "N / →"),
             Button("Reiniciar", "reset", "R"),
             Button("Depuração", "toggle_debug", "D", variant="toggle"),
+            Button("Configurar", "configure", "C"),
             Button("Sair", "quit", "Esc", variant="danger"),
         ]
         self.view = ViewOptions(step_interval=step_interval, source_label=source.label, is_mock=source.is_mock)
@@ -681,8 +711,60 @@ class WumpusApp:
         self.view.agent_progress = 1.0
         self.view.running = False
         self._accumulator = 0.0
+        self.view.match_tags = match_tags(self.config, getattr(self.source, "current_seed", None))
         self._record_observation(snap)
         return snap
+
+    # ------------------------------------------------------------------
+    # Configuração da partida
+    # ------------------------------------------------------------------
+    @property
+    def can_configure(self) -> bool:
+        return self.source_factory is not None and self.config is not None
+
+    def open_config(self) -> None:
+        if not self.can_configure:
+            return
+        assert self.config is not None
+        self.view.running = False
+        self._accumulator = 0.0
+        current = MatchConfig(self.config.size, self.config.wumpus, self.config.strategy,
+                              self.step_interval, self.config.seed)
+        self.config_overlay = ConfigOverlay(current, self.renderer.fonts)
+
+    def close_config(self) -> None:
+        self.config_overlay = None
+
+    def apply_config(self, config: MatchConfig) -> bool:
+        """Cria ambiente e agente novos com ``config``; em caso de erro mantém a partida atual."""
+        assert self.source_factory is not None
+        try:
+            config.validate()
+            source = self.source_factory(config)
+            first = source.reset()
+        except ValueError as exc:
+            if self.config_overlay is not None:
+                self.config_overlay.error = str(exc)
+            return False
+        self.source, self.config = source, config
+        self.step_interval = self.view.step_interval = config.interval
+        self.view.source_label, self.view.is_mock = source.label, source.is_mock
+        self.snapshot = self._start(first)
+        self.close_config()
+        return True
+
+    def _handle_config_event(self, event: pygame.event.Event) -> None:
+        assert self.config_overlay is not None
+        result = self.config_overlay.handle_event(event)
+        if result == "cancel":
+            self.close_config()
+        elif result == "apply":
+            try:
+                config = self.config_overlay.draft()
+            except ValueError as exc:
+                self.config_overlay.error = str(exc)
+                return
+            self.apply_config(config)
 
     def _record_observation(self, snap: Snapshot) -> None:
         # Guarda apenas o que o agente percebeu na própria célula; não é inferência.
@@ -728,6 +810,8 @@ class WumpusApp:
             self.snapshot = self._start(self.source.reset())
         elif action == "toggle_debug":
             self.view.debug = not self.view.debug
+        elif action == "configure":
+            self.open_config()
         elif action == "faster":
             self.step_interval = max(self.MIN_INTERVAL, round(self.step_interval - 0.2, 2))
         elif action == "slower":
@@ -745,6 +829,10 @@ class WumpusApp:
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.QUIT:
             self.alive = False
+        elif self.config_overlay is not None:
+            # Modal: enquanto a configuração está aberta, os controles da partida ficam inativos.
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                self._handle_config_event(event)
         elif event.type == pygame.KEYDOWN:
             action = self.KEYMAP.get(event.key) or self.CHARMAP.get(getattr(event, "unicode", ""))
             if action:
@@ -765,7 +853,7 @@ class WumpusApp:
         self.view.time += dt
         if self.view.agent_progress < 1.0:
             self.view.agent_progress = min(1.0, self.view.agent_progress + dt / self.MOVE_DURATION)
-        if self.view.running:
+        if self.view.running and self.config_overlay is None:
             self._accumulator += dt
             if self._accumulator >= self.step_interval:
                 self._accumulator = 0.0
@@ -773,13 +861,19 @@ class WumpusApp:
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
-        run, step, _, debug, _ = self.buttons
+        run, step, reset, debug, configure, quit_button = self.buttons
+        modal = self.config_overlay is not None
         run.label = "Pausar" if self.view.running else "Iniciar"
-        run.enabled = step.enabled = not self.finished
+        run.enabled = step.enabled = not self.finished and not modal
+        reset.enabled = debug.enabled = quit_button.enabled = not modal
+        configure.enabled = self.can_configure and not modal
         debug.active = self.view.debug
 
     def render(self, surface: pygame.Surface) -> None:
-        self.renderer.draw(surface, self.snapshot, self.view, self.buttons, pygame.mouse.get_pos())
+        mouse = pygame.mouse.get_pos()
+        layout = self.renderer.draw(surface, self.snapshot, self.view, self.buttons, mouse)
+        if self.config_overlay is not None:
+            self.config_overlay.draw(surface, content_area(layout), mouse)
 
     # ------------------------------------------------------------------
     def run(self, max_frames: Optional[int] = None) -> None:

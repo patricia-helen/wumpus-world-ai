@@ -158,7 +158,7 @@ def test_benchmark_reporta_ciclos_e_cautelosa_nao_chega_ao_limite():
 
 def test_cli_aceita_a_estrategia_e_recusa_valor_invalido(monkeypatch):
     usadas = []
-    monkeypatch.setattr("src.main.WumpusApp", lambda fonte, step_interval: usadas.append(fonte) or
+    monkeypatch.setattr("src.main.WumpusApp", lambda fonte, step_interval, **_: usadas.append(fonte) or
                         type("App", (), {"run": lambda self: None})())
     assert main(["--estrategia", "cautelosa", "--seed", "1"]) == 0
     assert isinstance(usadas[0].agente, AgenteCauteloso)
