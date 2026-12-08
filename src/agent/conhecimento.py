@@ -7,6 +7,13 @@ from typing import Dict, List, Optional, Set, Tuple
 
 Posicao = Tuple[int, int]
 
+DELTA_DISPARO: Dict[str, Posicao] = {
+    "ATIRAR_PARA_CIMA": (-1, 0),
+    "ATIRAR_PARA_BAIXO": (1, 0),
+    "ATIRAR_PARA_ESQUERDA": (0, -1),
+    "ATIRAR_PARA_DIREITA": (0, 1),
+}
+
 
 @dataclass
 class FatoCelula:
@@ -68,15 +75,97 @@ class BaseConhecimento:
 
         self.contagem_visitas[pos] = self.contagem_visitas.get(pos, 0) + 1
 
-        # Se ouviu o grito do Wumpus morrendo, remove suspeitas de Wumpus do mapa mental
+        # Se ouviu o grito, um Wumpus morreu na linha do último disparo
         if percepcoes.get("grito"):
             self.wumpus_abatidos += 1
-            for celula in self.celulas.values():
-                if celula.wumpus_confirmado:
-                    celula.wumpus_confirmado = False
-                    if not celula.poco_confirmado and celula.suspeitas_poco == 0:
-                        celula.segura = True
-                celula.suspeitas_wumpus = 0
+            self._registrar_wumpus_abatido(pos)
+
+    def _registrar_wumpus_abatido(self, pos_atual: Posicao) -> None:
+        """Atualiza as crenças após o grito sem afirmar mais do que ele prova.
+
+        A flecha para no primeiro Wumpus vivo da linha de tiro. Candidatas são as
+        células da linha que ainda podem conter Wumpus (não visitadas, não provadas
+        seguras e sem poço confirmado: poço e Wumpus não dividem célula). Então:
+        - a primeira candidata não tem mais Wumpus vivo (morreu nela ou a flecha a atravessou);
+        - a célula do abatido só é conhecida se a primeira candidata já era Wumpus
+          confirmado ou se for a única candidata; caso contrário, um Wumpus confirmado
+          adiante pode ser o abatido e volta a ser apenas suspeito;
+        - fedores registrados antes do tiro ao lado de uma possível célula do abatido
+          ficam inconclusivos (podiam vir dele) e deixam de alimentar a eliminação;
+        - liberar uma célula de Wumpus só a torna segura se também houver prova de que
+          não há poço nela.
+        """
+        disparo = next(
+            ((pos, acao) for _, pos, acao in reversed(self.historico_acoes) if acao in DELTA_DISPARO),
+            None,
+        )
+        if disparo is None:
+            return
+        (linha, coluna), acao = disparo
+        dl, dc = DELTA_DISPARO[acao]
+        candidatas: List[Posicao] = []
+        while (linha + dl, coluna + dc) in self.celulas:
+            linha, coluna = linha + dl, coluna + dc
+            fato = self.celulas[(linha, coluna)]
+            if not fato.visitada and fato.segura is not True and not fato.poco_confirmado:
+                candidatas.append((linha, coluna))
+        if not candidatas:
+            return
+
+        # Possíveis posições do abatido: até o primeiro Wumpus confirmado (inclusive),
+        # pois a flecha não passaria por um Wumpus vivo.
+        confirmados = [i for i, pos in enumerate(candidatas) if self.celulas[pos].wumpus_confirmado]
+        possiveis = candidatas[: confirmados[0] + 1] if confirmados else candidatas
+        abatido = possiveis[0] if len(possiveis) == 1 else None
+
+        self._descartar_wumpus(candidatas[0])
+        rebaixados: List[Posicao] = []
+        if abatido is not None:
+            self._descartar_wumpus(abatido)
+        else:
+            for pos in possiveis[1:]:
+                if self.celulas[pos].wumpus_confirmado:  # pode ter sido o abatido: volta a ser suspeito
+                    self.celulas[pos].wumpus_confirmado = False
+                    rebaixados.append(pos)
+
+        inconclusivos = set()
+        for pos in possiveis:
+            for vizinho in self.vizinhos_perpendiculares(pos):
+                fato = self.celulas[vizinho]
+                # A percepção da posição atual é posterior ao abate e continua válida.
+                if vizinho != pos_atual and fato.visitada and fato.percepcoes.pop("fedor", False):
+                    fato.percepcoes["fedor_inconclusivo"] = True
+                    inconclusivos.add(vizinho)
+        self._recontar_suspeitas_wumpus(inconclusivos)
+        # Rebaixados continuam suspeitos mesmo sem fedor válido: o Wumpus pode estar vivo.
+        for pos in rebaixados:
+            self.celulas[pos].suspeitas_wumpus = max(1, self.celulas[pos].suspeitas_wumpus)
+
+    def _sem_poco_provado(self, pos: Posicao) -> bool:
+        return any(
+            self.celulas[v].visitada and not self.celulas[v].percepcoes.get("brisa")
+            for v in self.vizinhos_perpendiculares(pos)
+        )
+
+    def _descartar_wumpus(self, pos: Posicao) -> None:
+        """Registra que não há Wumpus vivo em ``pos``; segura apenas se o poço também estiver descartado."""
+        fato = self.celulas[pos]
+        fato.wumpus_confirmado = False
+        fato.suspeitas_wumpus = 0
+        if not fato.poco_confirmado and fato.suspeitas_poco == 0 and self._sem_poco_provado(pos):
+            fato.segura = True
+
+    def _recontar_suspeitas_wumpus(self, origens: Set[Posicao]) -> None:
+        """Recalcula a suspeita de Wumpus ao redor de fedores que ficaram inconclusivos."""
+        for origem in origens:
+            for pos in self.vizinhos_perpendiculares(origem):
+                fato = self.celulas[pos]
+                if fato.visitada or fato.segura is True or fato.wumpus_confirmado:
+                    continue
+                fato.suspeitas_wumpus = sum(
+                    1 for v in self.vizinhos_perpendiculares(pos)
+                    if self.celulas[v].visitada and self.celulas[v].percepcoes.get("fedor")
+                )
 
     def registrar_acao(self, pos: Posicao, acao: str, passo: int) -> None:
         """Fase TELL (ação): registra a decisão executada pelo agente no turno atual."""
