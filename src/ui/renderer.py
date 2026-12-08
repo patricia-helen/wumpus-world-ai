@@ -19,10 +19,12 @@ import pygame
 
 from .components import (
     CELL_STYLES, PERCEPT_STYLES, Button, FontBook, Palette, draw_agent, draw_alpha_rect,
-    draw_card, draw_check, draw_dashed_rect, draw_gold, draw_pill, draw_pit, draw_text,
-    draw_wumpus, ease_out_cubic, fit_text, lerp, lerp_color, wrap_limited, wrap_text,
+    draw_card, draw_check, draw_dashed_rect, draw_gold, draw_pill, draw_pit, draw_pit_suspect, draw_text,
+    draw_wumpus, draw_wumpus_suspect, ease_out_cubic, fit_text, lerp, lerp_color, wrap_limited, wrap_text,
 )
+from .effects import MOVE_DIRECTIONS, SHOT_DIRECTIONS, Effect, PendingScream, derive_effects, draw_effects, prune
 from .decision import ACTION_DESCRIPTIONS, INFERENCE_COLOR, classify_decision, draw_decision_icon
+from .legend import COMPACT_ITEMS, LINK_LABEL, LegendOverlay, compact_icon_width, draw_legend_icon
 from .match_config import (
     INTERVAL_STEP, MAX_INTERVAL, MIN_INTERVAL, STRATEGY_NAMES, ConfigOverlay, MatchConfig, clamp_interval,
     format_interval, match_tags,
@@ -62,6 +64,11 @@ BANNER_FADE_SECONDS = 0.3
 
 # A partir deste risco a célula é exibida como perigo confirmado (P! / W!).
 CONFIRMED_RISK = 0.999
+
+# A partir deste tamanho de célula o mapa mental usa desenhos (monstro, poço, ouro).
+GLYPH_MIN_CELL = 34
+# Escurecimento máximo longe da lanterna do agente (sutil para manter o mapa legível).
+LIGHT_MAX_ALPHA = 60
 
 # Percepções que pertencem a uma célula (bump e scream são eventos da ação).
 CELL_PERCEPTS = ("breeze", "stench", "glitter")
@@ -190,6 +197,8 @@ class ViewOptions:
     seed: Optional[int] = None            # semente reproduzível da partida, quando existir
     wumpus_count: Optional[int] = None    # quantidade configurada (não revela posições)
     end_time: Optional[float] = None      # instante (view.time) em que a partida terminou
+    effects: Sequence[Effect] = ()        # efeitos visuais ativos (não afetam a simulação)
+    facing: Tuple[int, int] = (0, 1)      # direção do olhar/lanterna do agente (da última ação)
 
 
 def format_seconds(value: float) -> str:
@@ -209,6 +218,7 @@ class Renderer:
         self._layers: Dict[str, pygame.Surface] = {}
         self._cells: Optional[pygame.Surface] = None
         self._cells_key: Optional[tuple] = None
+        self.legend_link_rect = pygame.Rect(0, 0, 0, 0)  # "Legenda completa" (clicável)
 
     # ------------------------------------------------------------------
     def draw(self, surface: pygame.Surface, snapshot: Snapshot, view: ViewOptions,
@@ -222,7 +232,7 @@ class Renderer:
         self.layout = layout
         self._draw_header(surface, layout, snapshot, view)
         self.draw_board(surface, layout, snapshot, view)
-        self._draw_legend(surface, layout.legend)
+        self._draw_legend(surface, layout.legend, mouse_pos)
         self._draw_panel(surface, layout, snapshot, view, buttons, mouse_pos)
         return layout
 
@@ -298,10 +308,15 @@ class Renderer:
                       (board.x - 18, board.y + i * cell + cell // 2), "center")
 
         surface.blit(self._cells_surface(layout, snap, view), board.topleft)
+        self._draw_knowledge_glyphs(surface, layout, snap, view)
         self._draw_trail(surface, layout, view.trail)
+        self._draw_lighting(surface, layout, snap, view)
         if view.debug:
             self._draw_debug_layer(surface, layout, snap)
         self._draw_agent(surface, layout, snap, view)
+        if view.effects:
+            draw_effects(surface, board, cell, view.effects, view.time, self.fonts,
+                         lambda pos: self.cell_rect(layout, pos))
         if snap.status != "running":
             self._draw_end_banner(surface, board, snap, view)
 
@@ -336,18 +351,30 @@ class Renderer:
             fill = lerp_color(CELL_STYLES[KnowledgeState.UNKNOWN].fill, style.fill, 0.35 + 0.65 * risk)
         radius = max(3, cell // 10)
         pygame.draw.rect(surface, fill, rect, border_radius=radius)
+        self._draw_cell_texture(surface, rect, knowledge.state, fill, pos, radius)
         pygame.draw.rect(surface, lerp_color(fill, style.accent, 0.45), rect, 1, border_radius=radius)
 
         center = rect.center
         big_font = self.fonts.get(max(11, cell // 4), bold=True)
+        glyphs = cell >= GLYPH_MIN_CELL
+        hazard = {KnowledgeState.POSSIBLE_PIT: "P", KnowledgeState.POSSIBLE_WUMPUS: "W"}.get(knowledge.state)
         if knowledge.state == KnowledgeState.UNKNOWN:
-            draw_text(surface, "?", big_font, style.accent, center, "center")
+            draw_text(surface, "?", big_font, lerp_color(fill, style.accent, 0.8), center, "center")
         elif knowledge.state == KnowledgeState.SAFE:
             draw_check(surface, center, max(5, cell // 5), style.accent)
-        elif knowledge.state == KnowledgeState.POSSIBLE_PIT:
-            draw_text(surface, "P!" if confirmed else "P?", big_font, style.accent, center, "center")
-        elif knowledge.state == KnowledgeState.POSSIBLE_WUMPUS:
-            draw_text(surface, "W!" if confirmed else "W?", big_font, style.accent, center, "center")
+        elif hazard and not glyphs:
+            draw_text(surface, hazard + ("!" if confirmed else "?"), big_font, style.accent, center, "center")
+        elif hazard:
+            # Rótulo compacto no canto; o desenho (poço ou monstro) ocupa o centro da célula.
+            label_font = self.fonts.get(max(11, min(16, cell // 6)), bold=True)
+            draw_text(surface, hazard + ("!" if confirmed else "?"), label_font, style.accent,
+                      (rect.right - 6, rect.y + 3), "topright")
+            if hazard == "P":
+                pit_center = (center[0], center[1] + cell * 0.02)
+                if confirmed:
+                    draw_pit(surface, pit_center, cell * 0.26)
+                else:
+                    draw_pit_suspect(surface, pit_center, cell * 0.22, style.accent)
         if confirmed:
             pygame.draw.rect(surface, style.accent, rect, 2, border_radius=radius)
 
@@ -372,7 +399,7 @@ class Renderer:
             filled.width = max(2, round(bar.width * risk))
             risk_color = lerp_color(Palette.SUCCESS, Palette.DANGER, risk)
             pygame.draw.rect(surface, risk_color, filled, border_radius=2)
-            if cell >= 64:
+            if cell >= 64 and not confirmed:  # confirmado: "!" e barra cheia já dizem 100%
                 draw_text(surface, f"{risk:.0%}", small, risk_color, (rect.right - 6, bar.y - 2), "bottomright")
 
         observed = view.observed.get(pos)
@@ -390,6 +417,93 @@ class Renderer:
                 for _, color in reversed(sensed):
                     pygame.draw.circle(surface, color, (x, rect.y + dot + 3), dot)
                     x -= dot * 2 + 2
+
+    def _draw_cell_texture(self, surface: pygame.Surface, rect: pygame.Rect, state: str, fill: Tuple[int, int, int],
+                           pos: Position, radius: int) -> None:
+        """Piso de pedra nas células conhecidas e névoa nas desconhecidas (detalhe sutil, estático)."""
+        if rect.width < 24:
+            return
+        if state == KnowledgeState.UNKNOWN:
+            fog = lerp_color(fill, (60, 66, 78), 0.35)
+            for k in range(7):
+                fx = rect.x + rect.width * ((k * 0.37 + pos[1] * 0.13) % 1.0)
+                fy = rect.y + rect.height * ((k * 0.61 + pos[0] * 0.29) % 1.0)
+                pygame.draw.circle(surface, fog, (fx, fy), max(1, rect.width // 26))
+            return
+        # brilho no topo e sombra na base dão volume ao ladrilho
+        top = lerp_color(fill, (255, 255, 255), 0.07)
+        bottom = lerp_color(fill, (0, 0, 0), 0.22)
+        pygame.draw.line(surface, top, (rect.x + radius, rect.y + 2), (rect.right - radius, rect.y + 2), 2)
+        pygame.draw.line(surface, bottom, (rect.x + radius, rect.bottom - 3), (rect.right - radius, rect.bottom - 3), 2)
+        if state == KnowledgeState.VISITED:
+            joint = lerp_color(fill, (0, 0, 0), 0.12)
+            mid_y = rect.y + rect.height // 2
+            pygame.draw.line(surface, joint, (rect.x + 4, mid_y), (rect.right - 4, mid_y), 1)
+            off = rect.width // 3 if (pos[0] + pos[1]) % 2 else rect.width * 2 // 3
+            pygame.draw.line(surface, joint, (rect.x + off, rect.y + 4), (rect.x + off, mid_y), 1)
+            pygame.draw.line(surface, joint, (rect.right - off, mid_y), (rect.right - off, rect.bottom - 5), 1)
+
+    def _draw_knowledge_glyphs(self, surface: pygame.Surface, layout: Layout, snap: Snapshot,
+                               view: ViewOptions) -> None:
+        """Monstros e ouro do mapa mental, animados. Usa só o conhecimento e o que o agente percebeu."""
+        cell = layout.cell
+        if cell < GLYPH_MIN_CELL:
+            return
+        for r in range(snap.size):
+            for c in range(snap.size):
+                knowledge = snap.knowledge[r][c]
+                if knowledge.state != KnowledgeState.POSSIBLE_WUMPUS:
+                    continue
+                risk, confirmed = risk_display(knowledge)
+                rect = self.cell_rect(layout, (r, c))
+                # Um pouco abaixo do centro: os chifres não cobrem o rótulo do canto.
+                center = (rect.centerx - cell * 0.03, rect.centery + cell * 0.1)
+                phase = view.time + (r * 7 + c * 3) * 0.37  # cada monstro respira num ritmo próprio
+                if confirmed:
+                    draw_wumpus(surface, center, cell * 0.22, t=phase)
+                else:
+                    draw_wumpus_suspect(surface, center, cell * 0.22, CELL_STYLES[knowledge.state].accent, t=phase)
+        # O ouro só aparece onde o agente sentiu brilho e enquanto ainda não o pegou.
+        if not snap.world.get("has_gold"):
+            for pos, sensed in view.observed.items():
+                if sensed.get("glitter"):
+                    rect = self.cell_rect(layout, pos)
+                    draw_gold(surface, (rect.right - cell * 0.24, rect.y + cell * 0.3), cell * 0.13, t=view.time)
+
+    def _light_mask(self, radius: int) -> pygame.Surface:
+        key = f"light-{radius}"
+        mask = self._layers.get(key)
+        if mask is None:
+            mask = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+            steps = 24
+            for k in range(steps, 0, -1):
+                frac = k / steps
+                alpha = int(LIGHT_MAX_ALPHA * frac ** 1.6)
+                pygame.draw.circle(mask, (0, 0, 0, alpha), (radius, radius), int(radius * frac))
+            self._layers[key] = mask
+        return mask
+
+    def _draw_lighting(self, surface: pygame.Surface, layout: Layout, snap: Snapshot, view: ViewOptions) -> None:
+        """Penumbra que acompanha a lanterna do agente (não depende do mapa real)."""
+        if layout.cell < GLYPH_MIN_CELL or not snap.world.get("agent_alive", True):
+            return
+        board = layout.board
+        darkness = self._board_layer("light", board.size)
+        darkness.fill((0, 0, 0, LIGHT_MAX_ALPHA))
+        radius = int(layout.cell * 2.6)
+        mask = self._light_mask(radius)
+        cx, cy = self._agent_center(layout, snap, view)
+        darkness.blit(mask, (cx - board.x - radius, cy - board.y - radius), special_flags=pygame.BLEND_RGBA_MIN)
+        surface.blit(darkness, board.topleft)
+
+    def _agent_center(self, layout: Layout, snap: Snapshot, view: ViewOptions) -> Tuple[float, float]:
+        target = snap.agent_pos
+        origin = view.agent_from if view.agent_from is not None else target
+        t = ease_out_cubic(view.agent_progress)
+        row, col = lerp(origin[0], target[0], t), lerp(origin[1], target[1], t)
+        cx, cy = self.cell_rect(layout, (row, col)).center
+        hop = math.sin(math.pi * min(1.0, view.agent_progress)) * layout.cell * 0.1 if view.agent_progress < 1 else 0
+        return cx, cy - hop
 
     def _draw_trail(self, surface: pygame.Surface, layout: Layout, trail: Sequence[Position]) -> None:
         if len(trail) < 2:
@@ -424,23 +538,26 @@ class Renderer:
         draw_dashed_rect(surface, Palette.DEBUG, layout.board.inflate(12, 12))
 
     def _draw_agent(self, surface: pygame.Surface, layout: Layout, snap: Snapshot, view: ViewOptions) -> None:
-        target = snap.agent_pos
-        origin = view.agent_from if view.agent_from is not None else target
-        t = ease_out_cubic(view.agent_progress)
-        row, col = lerp(origin[0], target[0], t), lerp(origin[1], target[1], t)
-        center = self.cell_rect(layout, (row, col)).center
-        cell_rect = self.cell_rect(layout, target)
+        center = self._agent_center(layout, snap, view)
+        cell_rect = self.cell_rect(layout, snap.agent_pos)
         alive = bool(snap.world.get("agent_alive", True))
+        has_gold = bool(snap.world.get("has_gold"))
 
         pulse = (math.sin(view.time * math.pi) + 1) / 2
         if alive:
             draw_alpha_rect(surface, cell_rect.inflate(-2, -2), Palette.ACCENT, int(40 + 50 * pulse),
                             radius=max(3, layout.cell // 10), width=3 if layout.cell >= 40 else 2)
-        if snap.percepts.get("glitter"):
+        if snap.percepts.get("glitter") and layout.cell < GLYPH_MIN_CELL:
             draw_gold(surface, (cell_rect.right - layout.cell * 0.22, cell_rect.y + layout.cell * 0.28),
                       layout.cell * 0.1 * (0.9 + 0.2 * pulse))
-        draw_agent(surface, center, max(5, layout.cell * 0.22), alive=alive,
-                   has_gold=bool(snap.world.get("has_gold")), glow=pulse)
+        if snap.status == "won" or has_gold:
+            mood = "happy"
+        elif snap.percepts.get("breeze") or snap.percepts.get("stench"):
+            mood = "worried"
+        else:
+            mood = "normal"
+        draw_agent(surface, center, max(5, layout.cell * 0.22), alive=alive, has_gold=has_gold, glow=pulse,
+                   facing=view.facing, mood=mood, t=view.time)
 
     def _draw_end_banner(self, surface: pygame.Surface, board: pygame.Rect, snap: Snapshot,
                          view: Optional[ViewOptions] = None) -> None:
@@ -499,14 +616,14 @@ class Renderer:
     # Legenda (quebra em linhas quando a largura não comporta todos os itens)
     # ------------------------------------------------------------------
     def _legend_items(self) -> List[Tuple[str, str, Tuple[int, int, int], Tuple[int, int, int], int]]:
-        font, badge_font = self.fonts.get(13), self.fonts.get(12, bold=True)
+        """(ícone, rótulo, cor, destaque, largura): miniaturas iguais às do tabuleiro + atalho da legenda."""
+        font = self.fonts.get(13)
         items = []
-        for state in KnowledgeState.ALL:
-            style = CELL_STYLES[state]
-            items.append(("swatch", style.label, style.fill, style.accent, 22 + font.size(style.label)[0]))
-        for key, name, short, color in PERCEPT_STYLES:
-            if key in CELL_PERCEPTS:
-                items.append((short, name, color, color, badge_font.size(short)[0] + 25 + font.size(name)[0]))
+        for icon, label in COMPACT_ITEMS:
+            items.append((icon, label, Palette.SURFACE, Palette.TEXT_MUTED,
+                          compact_icon_width(icon, self.fonts) + 6 + font.size(label)[0]))
+        link_font = self.fonts.get(13, bold=True)
+        items.append(("link", LINK_LABEL, Palette.ACCENT, Palette.ACCENT, link_font.size(LINK_LABEL)[0] + 4))
         return items
 
     def _legend_rows(self, width: int) -> List[List[tuple]]:
@@ -518,23 +635,29 @@ class Renderer:
                 rows.append([])
                 x = 0
             rows[-1].append((x, item))
-            x += w + 16
+            x += w + 14
         return rows
 
-    def _draw_legend(self, surface: pygame.Surface, rect: pygame.Rect) -> None:
-        font, badge_font = self.fonts.get(13), self.fonts.get(12, bold=True)
+    def _draw_legend(self, surface: pygame.Surface, rect: pygame.Rect, mouse_pos: Tuple[int, int] = (-1, -1)) -> None:
+        font = self.fonts.get(13)
+        self.legend_link_rect = pygame.Rect(0, 0, 0, 0)
         for r, row in enumerate(self._legend_rows(rect.width)):
             cy = rect.y + r * LEGEND_ROW_H + LEGEND_ROW_H // 2
-            for x, (kind, label, fill, accent, _) in row:
+            for x, (icon, label, _, _, _) in row:
                 x += rect.x
-                if kind == "swatch":
-                    swatch = pygame.Rect(x, cy - 8, 16, 16)
-                    pygame.draw.rect(surface, fill, swatch, border_radius=4)
-                    pygame.draw.rect(surface, accent, swatch, 1, border_radius=4)
-                    label_x = swatch.right + 6
-                else:
-                    label_x = draw_pill(surface, kind, badge_font, accent, (x, cy), "midleft").right + 5
-                draw_text(surface, label, font, Palette.TEXT_MUTED, (label_x, cy), "midleft")
+                if icon == "link":
+                    link_font = self.fonts.get(13, bold=True)
+                    text = draw_text(surface, label, link_font, Palette.ACCENT, (x, cy), "midleft")
+                    hover = text.inflate(8, 8).collidepoint(mouse_pos)
+                    pygame.draw.line(surface, lerp_color(Palette.ACCENT, Palette.BG, 0.0 if hover else 0.45),
+                                     (text.x, text.bottom), (text.right, text.bottom), 1)
+                    self.legend_link_rect = text.inflate(8, 8)
+                    continue
+                width = compact_icon_width(icon, self.fonts)
+                icon_rect = pygame.Rect(x, cy - 9, width, 18) if icon.startswith("percept:") else \
+                    pygame.Rect(x, cy - 10, 20, 20)
+                draw_legend_icon(surface, icon, icon_rect, self.fonts)
+                draw_text(surface, label, font, Palette.TEXT_MUTED, (icon_rect.right + 6, cy), "midleft")
 
     # ------------------------------------------------------------------
     # Painel lateral
@@ -757,6 +880,7 @@ class WumpusApp:
     KEYMAP = {
         pygame.K_SPACE: "toggle_run",
         pygame.K_c: "configure",
+        pygame.K_l: "toggle_legend",
         pygame.K_n: "step",
         pygame.K_RIGHT: "step",
         pygame.K_r: "reset",
@@ -789,6 +913,7 @@ class WumpusApp:
         self.config = config
         self.source_factory = source_factory
         self.config_overlay: Optional[ConfigOverlay] = None
+        self.legend_overlay: Optional[LegendOverlay] = None
         self.renderer = Renderer()
         self.buttons = [
             Button("Iniciar", "toggle_run", "Espaço", variant="primary"),
@@ -823,6 +948,9 @@ class WumpusApp:
         self.view.strategy_name = STRATEGY_NAMES.get(self.config.strategy) if self.config else None
         self.view.wumpus_count = self.config.wumpus if self.config else None
         self.view.end_time = None
+        self.view.effects = []
+        self.view.facing = (0, 1)
+        self._pending_scream: Optional[PendingScream] = None
         self._record_observation(snap)
         return snap
 
@@ -844,6 +972,15 @@ class WumpusApp:
         current = MatchConfig(self.config.size, self.config.wumpus, self.config.strategy,
                               self.step_interval, self.config.seed if seed is None else seed)
         self.config_overlay = ConfigOverlay(current, self.renderer.fonts)
+
+    def toggle_legend(self) -> None:
+        """Abre/fecha a legenda completa; a partida fica pausada enquanto ela está aberta."""
+        if self.legend_overlay is not None:
+            self.legend_overlay = None
+        elif self.config_overlay is None:
+            self.view.running = False
+            self._accumulator = 0.0
+            self.legend_overlay = LegendOverlay(self.renderer.fonts)
 
     def close_config(self) -> None:
         self.config_overlay = None
@@ -901,6 +1038,10 @@ class WumpusApp:
             self.view.agent_from = previous.agent_pos
             self.view.agent_progress = 0.0
             self.view.trail = [*self.view.trail, snap.agent_pos]
+        action = snap.last_action or ""
+        self.view.facing = MOVE_DIRECTIONS.get(action) or SHOT_DIRECTIONS.get(action) or self.view.facing
+        novos, self._pending_scream = derive_effects(previous, snap, self.view.time, self._pending_scream)
+        self.view.effects = prune([*self.view.effects, *novos], self.view.time)
         self.view.history = [*self.view.history, history_entry(snap)]
         self.view.history_scroll = 0
         if self.finished:
@@ -926,7 +1067,10 @@ class WumpusApp:
         elif action == "toggle_debug":
             self.view.debug = not self.view.debug
         elif action == "configure":
+            self.legend_overlay = None
             self.open_config()
+        elif action == "toggle_legend":
+            self.toggle_legend()
         elif action == "faster":
             self.step_interval = clamp_interval(self.step_interval - INTERVAL_STEP)
         elif action == "slower":
@@ -948,6 +1092,9 @@ class WumpusApp:
             # Modal: enquanto a configuração está aberta, os controles da partida ficam inativos.
             if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                 self._handle_config_event(event)
+        elif self.legend_overlay is not None:
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN) and self.legend_overlay.handle_event(event):
+                self.legend_overlay = None
         elif event.type == pygame.KEYDOWN:
             action = self.KEYMAP.get(event.key) or self.CHARMAP.get(getattr(event, "unicode", ""))
             if action:
@@ -956,6 +1103,9 @@ class WumpusApp:
             pl = self.renderer.panel_layout
             if pl is not None and pl.history.collidepoint(pygame.mouse.get_pos()):
                 self.scroll_history(-event.y)
+        elif (event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 0) == 1
+              and self.renderer.legend_link_rect.collidepoint(event.pos)):
+            self.toggle_legend()
         elif event.type == pygame.MOUSEBUTTONDOWN:
             for button in self.buttons:
                 action = button.handle_event(event)
@@ -967,17 +1117,24 @@ class WumpusApp:
         dt = min(dt, self.MAX_FRAME_DT)
         self.view.time += dt
         if self.view.agent_progress < 1.0:
-            self.view.agent_progress = min(1.0, self.view.agent_progress + dt / self.MOVE_DURATION)
-        if self.view.running and self.config_overlay is None:
+            self.view.agent_progress = min(1.0, self.view.agent_progress + dt / self.move_duration)
+        if self.view.effects:
+            self.view.effects = prune(self.view.effects, self.view.time)
+        if self.view.running and self.config_overlay is None and self.legend_overlay is None:
             self._accumulator += dt
             if self._accumulator >= self.step_interval:
                 self._accumulator = 0.0
                 self.advance()
         self._sync_buttons()
 
+    @property
+    def move_duration(self) -> float:
+        """Deslizamento entre células: encurta em velocidade alta para terminar antes do próximo passo."""
+        return min(self.MOVE_DURATION, max(0.12, self.step_interval * 0.8))
+
     def _sync_buttons(self) -> None:
         run, step, reset, debug, configure, quit_button = self.buttons
-        modal = self.config_overlay is not None
+        modal = self.config_overlay is not None or self.legend_overlay is not None
         run.label = "Pausar" if self.view.running else "Iniciar"
         run.enabled = step.enabled = not self.finished and not modal
         reset.enabled = debug.enabled = quit_button.enabled = not modal
@@ -989,6 +1146,8 @@ class WumpusApp:
         layout = self.renderer.draw(surface, self.snapshot, self.view, self.buttons, mouse)
         if self.config_overlay is not None:
             self.config_overlay.draw(surface, content_area(layout), mouse)
+        elif self.legend_overlay is not None:
+            self.legend_overlay.draw(surface, content_area(layout), mouse, self.view.time)
 
     # ------------------------------------------------------------------
     def run(self, max_frames: Optional[int] = None) -> None:

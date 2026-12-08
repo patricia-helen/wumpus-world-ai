@@ -267,70 +267,249 @@ class Button:
 # Glifos do tabuleiro (desenhados com primitivas para não depender de assets)
 # ----------------------------------------------------------------------------
 
+def _layer(size: float) -> pygame.Surface:
+    side = max(4, int(size))
+    return pygame.Surface((side, side), pygame.SRCALPHA)
+
+
+def draw_glow(surface: pygame.Surface, center: Tuple[float, float], radius: float, color: Color,
+              alpha: int = 90, rings: int = 5) -> None:
+    """Halo suave (círculos concêntricos translúcidos)."""
+    r = max(2.0, radius)
+    layer = _layer(r * 2 + 4)
+    c = layer.get_width() // 2
+    for k in range(rings, 0, -1):
+        rr = r * k / rings
+        pygame.draw.circle(layer, (*color, int(alpha * (1 - k / (rings + 1)))), (c, c), max(1, int(rr)))
+    surface.blit(layer, (center[0] - c, center[1] - c))
+
+
 def draw_agent(surface: pygame.Surface, center: Tuple[float, float], radius: float,
-               alive: bool = True, has_gold: bool = False, glow: float = 0.0) -> None:
+               alive: bool = True, has_gold: bool = False, glow: float = 0.0,
+               facing: Tuple[int, int] = (0, 1), mood: str = "normal", t: float = 0.0) -> None:
+    """Explorador com capacete de mineiro; olhar segue ``facing`` e a expressão segue ``mood``.
+
+    mood: normal | worried (percebe brisa/fedor) | happy (com o ouro/vitória) | dead
+    """
     cx, cy = center
-    r = max(4, int(radius))
+    r = max(5, int(radius))
+    if not alive:
+        mood = "dead"
     body = Palette.ACCENT if alive else Palette.TEXT_DIM
+    dark = lerp_color(body, (10, 14, 20), 0.45)
     if alive and glow > 0:
-        halo = pygame.Surface((r * 4, r * 4), pygame.SRCALPHA)
-        pygame.draw.circle(halo, (*Palette.ACCENT, int(60 * glow)), (r * 2, r * 2), int(r * 1.6))
-        surface.blit(halo, (cx - r * 2, cy - r * 2))
-    pygame.draw.circle(surface, (10, 14, 20), (cx, cy + r * 0.12), r)
-    pygame.draw.circle(surface, body, (cx, cy), r)
-    pygame.draw.circle(surface, Palette.TEXT, (cx, cy), r, max(2, r // 8))
-    eye_dx, eye_y, eye_r = r * 0.35, cy - r * 0.15, max(2, r // 6)
+        draw_glow(surface, (cx, cy), r * 1.9, Palette.ACCENT, int(70 * glow))
+    # sombra e corpo com volume (gradiente radial simples)
+    pygame.draw.ellipse(surface, (6, 9, 14), pygame.Rect(cx - r * 0.9, cy + r * 0.72, r * 1.8, r * 0.5))
+    pygame.draw.circle(surface, dark, (cx, cy), r)
+    for k, f in enumerate((0.92, 0.78, 0.62)):
+        pygame.draw.circle(surface, lerp_color(dark, body, 0.55 + 0.15 * k),
+                           (cx - r * 0.12 * k, cy - r * 0.1 * k), int(r * f))
+    pygame.draw.circle(surface, Palette.TEXT, (cx, cy), r, max(2, r // 9))
+
+    # capacete com lanterna (aponta para onde o agente olha)
+    helmet = pygame.Rect(cx - r * 0.95, cy - r * 1.12, r * 1.9, r * 1.2)
+    pygame.draw.arc(surface, (214, 160, 44) if alive else (110, 110, 110), helmet, 0.05, 3.09, max(3, r // 3))
+    pygame.draw.line(surface, (150, 108, 24) if alive else (90, 90, 90),
+                     (cx - r * 0.98, cy - r * 0.5), (cx + r * 0.98, cy - r * 0.5), max(2, r // 6))
+    lamp = (cx + facing[1] * r * 0.32, cy - r * 0.92)
     if alive:
-        for sx in (-1, 1):
-            pygame.draw.circle(surface, Palette.BG, (cx + sx * eye_dx, eye_y), eye_r)
+        draw_glow(surface, lamp, r * 0.75, (255, 230, 140), 120, rings=4)
+        pygame.draw.circle(surface, (255, 244, 200), lamp, max(2, r // 6))
     else:
-        s = eye_r * 1.3
-        for sx in (-1, 1):
-            ex = cx + sx * eye_dx
-            pygame.draw.line(surface, Palette.BG, (ex - s, eye_y - s), (ex + s, eye_y + s), 2)
-            pygame.draw.line(surface, Palette.BG, (ex - s, eye_y + s), (ex + s, eye_y - s), 2)
+        pygame.draw.circle(surface, (80, 80, 80), lamp, max(2, r // 6))
+
+    # olhos: pupilas seguem a direção; piscadas periódicas
+    ex, ey = r * 0.36, cy - r * 0.08
+    eye_r = max(2, int(r * 0.24))
+    blink = alive and (t % 3.7) < 0.12
+    for sx in (-1, 1):
+        ecx = cx + sx * ex
+        if mood == "dead":
+            s = eye_r * 0.8
+            pygame.draw.line(surface, Palette.BG, (ecx - s, ey - s), (ecx + s, ey + s), max(2, r // 8))
+            pygame.draw.line(surface, Palette.BG, (ecx - s, ey + s), (ecx + s, ey - s), max(2, r // 8))
+            continue
+        if blink:
+            pygame.draw.line(surface, Palette.BG, (ecx - eye_r, ey), (ecx + eye_r, ey), max(2, r // 9))
+            continue
+        pygame.draw.circle(surface, (245, 248, 252), (ecx, ey), eye_r)
+        pupil = (ecx + facing[1] * eye_r * 0.4, ey + facing[0] * eye_r * 0.4)
+        pygame.draw.circle(surface, Palette.BG, pupil, max(1, int(eye_r * 0.55)))
+        pygame.draw.circle(surface, (255, 255, 255), (pupil[0] - eye_r * 0.2, pupil[1] - eye_r * 0.25),
+                           max(1, int(eye_r * 0.18)))
+        if mood == "worried":  # sobrancelhas inclinadas
+            pygame.draw.line(surface, Palette.BG, (ecx - eye_r, ey - eye_r * 1.5 + sx * eye_r * 0.4),
+                             (ecx + eye_r, ey - eye_r * 1.5 - sx * eye_r * 0.4), max(2, r // 10))
+
+    # boca
+    my, w = cy + r * 0.42, r * 0.34
+    lw = max(2, r // 10)
+    if mood == "happy":
+        pygame.draw.arc(surface, Palette.BG, pygame.Rect(cx - w, my - w * 0.9, w * 2, w * 1.4), 3.4, 6.0, lw)
+    elif mood == "worried":
+        pygame.draw.ellipse(surface, Palette.BG, pygame.Rect(cx - w * 0.35, my - w * 0.2, w * 0.7, w * 0.55))
+    elif mood == "dead":
+        pygame.draw.line(surface, Palette.BG, (cx - w * 0.8, my + w * 0.2), (cx + w * 0.8, my), lw)
+    else:
+        pygame.draw.line(surface, Palette.BG, (cx - w * 0.6, my), (cx + w * 0.6, my), lw)
     if has_gold:
-        draw_gold(surface, (cx + r * 0.85, cy - r * 0.85), r * 0.5)
+        draw_gold(surface, (cx + r * 0.95, cy + r * 0.55), r * 0.45, t=t)
 
 
-def draw_gold(surface: pygame.Surface, center: Tuple[float, float], radius: float) -> None:
+def draw_gold(surface: pygame.Surface, center: Tuple[float, float], radius: float,
+              t: Optional[float] = None) -> None:
+    """Pepita lapidada com halo; com ``t`` as faíscas cintilam."""
     cx, cy = center
     r = max(3, radius)
-    points = [(cx, cy - r), (cx + r * 0.8, cy), (cx, cy + r), (cx - r * 0.8, cy)]
+    if t is not None:
+        draw_glow(surface, (cx, cy), r * 2.0, Palette.GOLD, 70 + int(30 * math.sin(t * 4)))
+    points = [(cx, cy - r), (cx + r * 0.8, cy - r * 0.2), (cx + r * 0.55, cy + r * 0.75),
+              (cx - r * 0.55, cy + r * 0.75), (cx - r * 0.8, cy - r * 0.2)]
     pygame.draw.polygon(surface, Palette.GOLD, points)
-    pygame.draw.polygon(surface, (255, 240, 190), [(cx, cy - r), (cx + r * 0.8, cy), (cx, cy)])
+    pygame.draw.polygon(surface, (255, 240, 190), [(cx, cy - r), (cx + r * 0.8, cy - r * 0.2), (cx, cy)])
+    pygame.draw.polygon(surface, (214, 150, 30), [(cx, cy), (cx + r * 0.55, cy + r * 0.75), (cx - r * 0.55, cy + r * 0.75)])
     pygame.draw.polygon(surface, (150, 110, 20), points, max(1, int(r // 6)))
+    if t is not None:
+        for k in range(3):
+            phase = (t * 1.6 + k * 0.33) % 1.0
+            size = r * 0.45 * math.sin(phase * math.pi)
+            if size < 1:
+                continue
+            ang = k * 2.1 + 0.6
+            sx, sy = cx + math.cos(ang) * r * 1.15, cy + math.sin(ang) * r * 1.0
+            pygame.draw.line(surface, (255, 250, 220), (sx - size, sy), (sx + size, sy), 1)
+            pygame.draw.line(surface, (255, 250, 220), (sx, sy - size), (sx, sy + size), 1)
 
 
 def draw_pit(surface: pygame.Surface, center: Tuple[float, float], radius: float) -> None:
+    """Poço com borda de pedras, profundidade em camadas e sombra interna."""
     cx, cy = center
     r = max(4, radius)
-    rect = pygame.Rect(0, 0, r * 2, r * 1.3)
+    rect = pygame.Rect(0, 0, r * 2.1, r * 1.35)
     rect.center = (cx, cy)
-    pygame.draw.ellipse(surface, (60, 45, 30), rect)
-    for k, color in enumerate(((25, 20, 16), (8, 6, 5))):
-        inner = rect.inflate(-rect.width * 0.25 * (k + 1), -rect.height * 0.25 * (k + 1))
+    pygame.draw.ellipse(surface, (18, 14, 11), rect.inflate(r * 0.25, r * 0.2))
+    layers = ((92, 70, 48), (64, 48, 34), (40, 30, 22), (22, 16, 12), (9, 7, 6), (2, 2, 2))
+    for k, color in enumerate(layers):
+        f = 1 - k * 0.15
+        inner = pygame.Rect(0, 0, rect.width * f, rect.height * f)
+        inner.center = (cx, cy + rect.height * 0.05 * k)  # o fundo desce: sensação de profundidade
         pygame.draw.ellipse(surface, color, inner)
+    # sombra interna na borda superior
+    shade = pygame.Rect(0, 0, rect.width * 0.86, rect.height * 0.5)
+    shade.midtop = (cx, rect.y + rect.height * 0.06)
+    pygame.draw.arc(surface, (6, 5, 4), shade, 0.2, 2.94, max(2, int(r // 5)))
+    # pedras na borda
+    for k in range(9):
+        ang = k / 9 * math.tau + 0.3
+        px, py = cx + math.cos(ang) * rect.width * 0.5, cy + math.sin(ang) * rect.height * 0.5
+        s = r * (0.16 + 0.05 * (k % 3))
+        pygame.draw.circle(surface, (112, 98, 84) if k % 2 else (88, 76, 64), (px, py), max(1, int(s)))
+        pygame.draw.circle(surface, (140, 126, 110), (px - s * 0.3, py - s * 0.3), max(1, int(s * 0.4)))
 
 
-def draw_wumpus(surface: pygame.Surface, center: Tuple[float, float], radius: float) -> None:
+def _wumpus_outline(cx: float, cy: float, r: float, breath: float) -> List[Tuple[float, float]]:
+    points = []
+    spikes = 22
+    for k in range(spikes * 2):
+        ang = k / (spikes * 2) * math.tau
+        rr = r * (1.0 + 0.05 * breath) * (1.0 if k % 2 == 0 else 0.84)
+        squash = 0.92 if math.sin(ang) < 0 else 1.0  # base achatada
+        points.append((cx + math.cos(ang) * rr, cy + math.sin(ang) * rr * squash))
+    return points
+
+
+def draw_wumpus(surface: pygame.Surface, center: Tuple[float, float], radius: float, t: float = 0.0) -> None:
+    """Monstro peludo com chifres, olhos brilhantes e presas; respira com ``t``."""
     cx, cy = center
     r = max(5, radius)
-    horn = r * 0.55
-    for sx in (-1, 1):
-        pygame.draw.polygon(surface, (200, 190, 170), [
-            (cx + sx * r * 0.45, cy - r * 0.6), (cx + sx * r * 0.95, cy - r - horn * 0.3),
-            (cx + sx * r * 0.75, cy - r * 0.35)])
-    pygame.draw.circle(surface, (122, 36, 44), (cx, cy), r)
-    pygame.draw.circle(surface, (70, 18, 24), (cx, cy), r, max(2, int(r // 7)))
-    for sx in (-1, 1):
-        pygame.draw.circle(surface, (255, 220, 80), (cx + sx * r * 0.38, cy - r * 0.2), max(2, r * 0.18))
-        pygame.draw.circle(surface, (20, 10, 10), (cx + sx * r * 0.38, cy - r * 0.2), max(1, r * 0.08))
-    mouth_y = cy + r * 0.35
-    pygame.draw.line(surface, (30, 8, 10), (cx - r * 0.5, mouth_y), (cx + r * 0.5, mouth_y), max(2, int(r // 8)))
+    breath = math.sin(t * 2.6)
+    pygame.draw.ellipse(surface, (8, 4, 4), pygame.Rect(cx - r, cy + r * 0.7, r * 2, r * 0.45))
+    for sx in (-1, 1):  # chifres curvos
+        pygame.draw.polygon(surface, (214, 204, 180), [
+            (cx + sx * r * 0.35, cy - r * 0.62), (cx + sx * r * 0.62, cy - r * 1.32),
+            (cx + sx * r * 1.0, cy - r * 1.42), (cx + sx * r * 0.78, cy - r * 1.1),
+            (cx + sx * r * 0.7, cy - r * 0.5)])
+        pygame.draw.line(surface, (150, 140, 120), (cx + sx * r * 0.62, cy - r * 1.3),
+                         (cx + sx * r * 0.52, cy - r * 0.8), max(1, int(r // 10)))
+    outline = _wumpus_outline(cx, cy, r, breath)
+    pygame.draw.polygon(surface, (70, 20, 26), outline)
+    pygame.draw.polygon(surface, (122, 36, 44), _wumpus_outline(cx - r * 0.06, cy - r * 0.08, r * 0.82, breath))
+    pygame.draw.circle(surface, (150, 52, 58), (cx - r * 0.22, cy - r * 0.3), int(r * 0.35))
+    for sx in (-1, 1):  # olhos com brilho e pupila em fenda
+        ex, ey = cx + sx * r * 0.36, cy - r * 0.2
+        er = max(2, r * 0.22)
+        draw_glow(surface, (ex, ey), er * 2.2, (255, 200, 60), 80, rings=3)
+        pygame.draw.circle(surface, (255, 214, 70), (ex, ey), er)
+        pygame.draw.ellipse(surface, (25, 8, 8), pygame.Rect(ex - er * 0.22, ey - er * 0.85, er * 0.44, er * 1.7))
+        pygame.draw.line(surface, (40, 8, 10), (ex - sx * er * 1.3, ey - er * 1.3), (ex + sx * er * 0.6, ey - er * 0.9),
+                         max(2, int(r // 8)))
+    mouth = pygame.Rect(cx - r * 0.5, cy + r * 0.18, r * 1.0, r * 0.42 + r * 0.06 * breath)
+    pygame.draw.ellipse(surface, (30, 6, 10), mouth)
     for k in (-1, 1):
-        tx = cx + k * r * 0.25
-        pygame.draw.polygon(surface, (240, 240, 230), [(tx - r * 0.1, mouth_y), (tx + r * 0.1, mouth_y), (tx, mouth_y + r * 0.22)])
+        tx = cx + k * r * 0.24
+        pygame.draw.polygon(surface, (245, 242, 230), [(tx - r * 0.1, mouth.y + 2), (tx + r * 0.1, mouth.y + 2),
+                                                       (tx, mouth.y + r * 0.3)])
+    for k in (-1, 1):  # garras
+        bx = cx + k * r * 0.55
+        for j in range(3):
+            pygame.draw.line(surface, (230, 225, 210), (bx + (j - 1) * r * 0.1, cy + r * 0.78),
+                             (bx + (j - 1) * r * 0.12, cy + r * 0.95), max(1, int(r // 12)))
+
+
+def draw_wumpus_suspect(surface: pygame.Surface, center: Tuple[float, float], radius: float,
+                        color: Color, t: float = 0.0) -> None:
+    """Silhueta translúcida de ameaça (suspeita), sem os detalhes do monstro confirmado."""
+    r = max(5, radius)
+    layer = _layer(r * 3.4)
+    c = layer.get_width() / 2
+    breath = math.sin(t * 2.0)
+    pygame.draw.polygon(layer, (12, 6, 8, 150), _wumpus_outline(c, c + r * 0.1, r, breath))
+    for sx in (-1, 1):
+        pygame.draw.polygon(layer, (12, 6, 8, 150), [
+            (c + sx * r * 0.35, c - r * 0.52), (c + sx * r * 0.85, c - r * 1.3), (c + sx * r * 0.7, c - r * 0.4)])
+    pygame.draw.polygon(layer, (*color, 120), _wumpus_outline(c, c + r * 0.1, r, breath), 2)
+    pulse = int(110 + 80 * (math.sin(t * 3.0) + 1) / 2)
+    for sx in (-1, 1):  # só dois pontos de luz: algo pode estar ali
+        pygame.draw.circle(layer, (*color, pulse), (c + sx * r * 0.34, c - r * 0.12), max(2, int(r * 0.12)))
+    surface.blit(layer, (center[0] - c, center[1] - c))
+
+
+def draw_pit_suspect(surface: pygame.Surface, center: Tuple[float, float], radius: float, color: Color) -> None:
+    """Contorno tracejado de um possível poço."""
+    cx, cy = center
+    r = max(4, radius)
+    rect = pygame.Rect(0, 0, r * 2.0, r * 1.25)
+    rect.center = (cx, cy)
+    layer = _layer(r * 2.6)
+    off = (layer.get_width() - rect.width) / 2, (layer.get_height() - rect.height) / 2
+    local = pygame.Rect(off[0], off[1], rect.width, rect.height)
+    pygame.draw.ellipse(layer, (0, 0, 0, 90), local)
+    for k in range(12):
+        a0 = k / 12 * math.tau
+        pygame.draw.arc(layer, (*color, 200), local, a0, a0 + math.tau / 24, 2)
+    surface.blit(layer, (cx - layer.get_width() / 2, cy - layer.get_height() / 2))
+
+
+def draw_arrow(surface: pygame.Surface, tip: Tuple[float, float], direction: Tuple[int, int], length: float,
+               color: Color = (236, 226, 200)) -> None:
+    """Flecha com haste, ponta e penas, apontando para ``direction`` (linha, coluna)."""
+    dy, dx = direction
+    tx, ty = tip
+    bx, by = tx - dx * length, ty - dy * length
+    w = max(2, int(length / 14))
+    pygame.draw.line(surface, color, (bx, by), (tx, ty), w)
+    px, py = -dy, dx  # perpendicular
+    head = length * 0.28
+    pygame.draw.polygon(surface, (200, 210, 220), [
+        (tx + dx * head * 0.3, ty + dy * head * 0.3),
+        (tx - dx * head + px * head * 0.45, ty - dy * head + py * head * 0.45),
+        (tx - dx * head - px * head * 0.45, ty - dy * head - py * head * 0.45)])
+    for k in (0, 1):
+        fx, fy = bx + dx * length * (0.08 + 0.1 * k), by + dy * length * (0.08 + 0.1 * k)
+        for s in (-1, 1):
+            pygame.draw.line(surface, Palette.DANGER, (fx, fy), (fx - dx * head * 0.5 + s * px * head * 0.45,
+                                                                 fy - dy * head * 0.5 + s * py * head * 0.45), w)
 
 
 def draw_check(surface: pygame.Surface, center: Tuple[float, float], size: float, color: Color) -> None:
