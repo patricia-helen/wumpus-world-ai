@@ -259,3 +259,154 @@ def test_traducao_cobre_todas_as_acoes_do_agente():
     for acao in [*ACOES_MOVIMENTO, *DIRECAO_TIRO.values(), "PEGAR_OURO", "ESCALAR"]:
         assert acao in TRADUZIR_ACAO_PARA_AMBIENTE
     assert isinstance(AgenteHibridoWumpus(epsilon=0.0).motor, MotorInferencia)
+
+
+# --------------------------------------------------------------------------
+# Regressão 5: inferências após o abate de um Wumpus (semente 148)
+# --------------------------------------------------------------------------
+
+def crencas_contraditas(sim):
+    """Conferência feita pelo teste (o agente nunca vê o mapa real)."""
+    kb, mundo = sim.agente.kb, sim.mundo
+    pocos = {p.pos for p in mundo.pits}
+    vivos = {w.pos for w in mundo.wumpus if w.alive}
+    erros = set()
+    for pos, fato in kb.celulas.items():
+        if fato.segura is True and (pos in pocos or pos in vivos):
+            erros.add(("segura_falsa", pos))
+        if fato.poco_confirmado and pos not in pocos:
+            erros.add(("poco_falso", pos))
+        if fato.wumpus_confirmado and pos not in vivos:
+            erros.add(("wumpus_falso", pos))
+    return erros
+
+
+def auditar(sim, limite=LIMITE):
+    """Confere as crenças em cada decisão: após o TELL/INFER e antes de a ação ser executada.
+
+    Conferir depois de ``World.step`` acusaria falsamente o Wumpus que acabou de morrer:
+    o agente só ouve o grito na decisão seguinte.
+    """
+    sim.reset()
+    erros = set()
+    decidir = sim.agente.agir
+
+    def agir(obs):
+        acao = decidir(obs)
+        erros.update(crencas_contraditas(sim))
+        return acao
+
+    sim.agente.agir = agir
+    for _ in range(limite):
+        if sim.finished:
+            break
+        sim.step()
+    return erros
+
+
+@pytest.mark.parametrize("estrategia", ["original", "cautelosa"])
+def test_semente_148_nao_cria_wumpus_falso_apos_o_abate(estrategia):
+    # O tiro sai de (3,2) para cima: (2,2) já é poço confirmado e o Wumpus morre em (1,2).
+    # O fedor antigo em (0,2) não pode confirmar um Wumpus inexistente em (0,3).
+    sim = SimulacaoReal(tamanho=4, seed=148, estrategia=estrategia)
+    assert auditar(sim) == set()
+    assert not sim.agente.kb.celulas[(0, 3)].wumpus_confirmado
+
+
+def _linha_com_poco_e_wumpus():
+    # Atirador em (3,2) atira para cima: (2,2) poço confirmado, (1,2) Wumpus, (0,2) visitada com fedor.
+    kb = BaseConhecimento(tamanho=4, posicao_inicial=(0, 0))
+    for pos in [(0, 0), (0, 1), (0, 2), (1, 1), (3, 2)]:
+        kb.celulas[pos].visitada = kb.celulas[pos].segura = True
+    kb.celulas[(0, 2)].percepcoes = {"fedor": True}
+    kb.celulas[(1, 1)].percepcoes = {"fedor": True}
+    kb.celulas[(2, 2)].poco_confirmado = True
+    kb.celulas[(2, 2)].segura = False
+    kb.celulas[(0, 3)].suspeitas_wumpus = 1
+    kb.celulas[(1, 2)].suspeitas_wumpus = 2
+    return kb
+
+
+def test_poco_confirmado_na_linha_nao_e_tomado_como_o_wumpus_abatido():
+    kb = _linha_com_poco_e_wumpus()
+    kb.registrar_acao((3, 2), "ATIRAR_PARA_CIMA", passo=10)
+    kb.registrar_percepcao((3, 2), {"grito": True}, passo=11)
+    assert kb.celulas[(2, 2)].poco_confirmado  # o poço continua conhecido
+    abatido = kb.celulas[(1, 2)]
+    assert not abatido.wumpus_confirmado and abatido.suspeitas_wumpus == 0
+    # O fedor antigo de (0,2) podia vir do abatido: deixa de valer como prova.
+    assert "fedor" not in kb.celulas[(0, 2)].percepcoes
+    assert kb.celulas[(0, 2)].percepcoes["fedor_inconclusivo"]
+    assert kb.celulas[(0, 3)].suspeitas_wumpus == 0
+    MotorInferencia().inferir(kb, (3, 2))
+    assert not kb.celulas[(0, 3)].wumpus_confirmado
+
+
+def test_posicao_do_abatido_incerta_mantem_a_incerteza():
+    # Linha: (0,2) desconhecida e (0,3) Wumpus confirmado. O abatido pode estar em qualquer uma.
+    kb = BaseConhecimento(tamanho=6, posicao_inicial=(0, 0))
+    kb.celulas[(0, 1)].visitada = kb.celulas[(0, 1)].segura = True
+    kb.celulas[(0, 1)].percepcoes = {"brisa": True}  # (0,2) pode ter poço
+    kb.celulas[(0, 2)].suspeitas_poco = 1
+    kb.celulas[(0, 3)].wumpus_confirmado = True
+    kb.celulas[(0, 3)].segura = False
+    kb.registrar_acao((0, 1), "ATIRAR_PARA_DIREITA", passo=3)
+    kb.registrar_percepcao((0, 1), {"grito": True}, passo=4)
+    primeira, confirmado = kb.celulas[(0, 2)], kb.celulas[(0, 3)]
+    # (0,2) não tem mais Wumpus vivo, mas nada prova a ausência de poço: não fica segura.
+    assert primeira.suspeitas_wumpus == 0 and primeira.segura is not True
+    # (0,3) pode ter sido o abatido: deixa de ser certeza, mas continua suspeita.
+    assert not confirmado.wumpus_confirmado and confirmado.suspeitas_wumpus >= 1
+    assert confirmado.segura is not True
+
+
+def test_wumpus_rebaixado_continua_suspeito_mesmo_com_fedor_antigo_inconclusivo():
+    # Semente 16 (6x6): tiro de (3,3) para cima; (2,3) e (1,3) desconhecidas, (0,3) Wumpus confirmado
+    # pelo fedor de (0,2). Esse fedor fica inconclusivo, mas (0,3) pode continuar vivo.
+    kb = BaseConhecimento(tamanho=6, posicao_inicial=(0, 0))
+    for pos in [(0, 2), (2, 2), (3, 3)]:
+        kb.celulas[pos].visitada = kb.celulas[pos].segura = True
+        kb.celulas[pos].percepcoes = {"brisa": True}
+    kb.celulas[(0, 2)].percepcoes["fedor"] = True
+    kb.celulas[(0, 3)].wumpus_confirmado = True
+    kb.celulas[(0, 3)].segura = False
+    kb.registrar_acao((3, 3), "ATIRAR_PARA_CIMA", passo=16)
+    kb.registrar_percepcao((3, 3), {"grito": True, "brisa": True}, passo=17)
+    assert kb.celulas[(0, 2)].percepcoes.get("fedor_inconclusivo")
+    assert not kb.celulas[(0, 3)].wumpus_confirmado and kb.celulas[(0, 3)].suspeitas_wumpus >= 1
+
+
+def test_celula_liberada_de_wumpus_com_prova_de_ausencia_de_poco_fica_segura():
+    kb = BaseConhecimento(tamanho=6, posicao_inicial=(0, 0))
+    kb.celulas[(0, 1)].visitada = kb.celulas[(0, 1)].segura = True  # sem brisa: (0,2) não tem poço
+    kb.celulas[(0, 2)].wumpus_confirmado = True
+    kb.celulas[(0, 2)].segura = False
+    kb.registrar_acao((0, 1), "ATIRAR_PARA_DIREITA", passo=3)
+    kb.registrar_percepcao((0, 1), {"grito": True}, passo=4)
+    assert kb.celulas[(0, 2)].segura is True and not kb.eh_letal((0, 2))
+
+
+def test_wumpus_fora_da_linha_e_fedor_independente_sao_preservados():
+    kb = BaseConhecimento(tamanho=6, posicao_inicial=(0, 0))
+    for pos in [(0, 1), (0, 2), (3, 3), (4, 2)]:
+        kb.celulas[pos].visitada = kb.celulas[pos].segura = True
+    kb.celulas[(0, 3)].wumpus_confirmado = True
+    kb.celulas[(0, 3)].segura = False
+    kb.celulas[(4, 4)].wumpus_confirmado = True
+    kb.celulas[(4, 4)].segura = False
+    kb.celulas[(3, 3)].percepcoes = {"fedor": True}  # longe do abatido: continua prova válida
+    kb.registrar_acao((0, 2), "ATIRAR_PARA_DIREITA", passo=5)
+    kb.registrar_percepcao((0, 2), {"grito": True}, passo=6)
+    assert not kb.celulas[(0, 3)].wumpus_confirmado
+    assert kb.celulas[(4, 4)].wumpus_confirmado and kb.eh_letal((4, 4))
+    assert kb.celulas[(3, 3)].percepcoes.get("fedor") is True
+
+
+@pytest.mark.parametrize("tamanho,num_wumpus,sementes", [
+    (4, 1, range(140, 150)), (6, 2, range(0, 30)), (8, 2, range(0, 15)),
+])
+@pytest.mark.parametrize("estrategia", ["original", "cautelosa"])
+def test_nenhuma_crenca_contradiz_o_mapa_em_partidas_com_abate(tamanho, num_wumpus, sementes, estrategia):
+    for seed in sementes:
+        sim = SimulacaoReal(tamanho=tamanho, num_wumpus=num_wumpus, seed=seed, estrategia=estrategia)
+        assert auditar(sim) == set(), (tamanho, num_wumpus, seed)
