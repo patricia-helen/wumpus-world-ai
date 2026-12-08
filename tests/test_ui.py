@@ -434,3 +434,39 @@ def test_snapshot_world_is_read_only():
         snap.world["pits"] = []
     with pytest.raises(TypeError):
         snap.percepts["breeze"] = True
+
+
+# --------------------------------------------------------------------------
+# Revisão final: legibilidade do risco e novos desfechos
+# --------------------------------------------------------------------------
+
+def test_risk_shown_only_for_possible_hazards():
+    from src.ui.renderer import risk_display
+    assert risk_display(KnowledgeCell(KnowledgeState.UNKNOWN, 0.15)) == (None, False)
+    assert risk_display(KnowledgeCell(KnowledgeState.SAFE, 0.0)) == (None, False)
+    assert risk_display(KnowledgeCell(KnowledgeState.VISITED, 0.0)) == (None, False)
+    assert risk_display(KnowledgeCell(KnowledgeState.POSSIBLE_PIT, 0.6)) == (0.6, False)
+    assert risk_display(KnowledgeCell(KnowledgeState.POSSIBLE_WUMPUS, 1.0)) == (1.0, True)
+    assert risk_display(KnowledgeCell(KnowledgeState.POSSIBLE_PIT, None)) == (None, False)
+
+
+@pytest.mark.parametrize("status,label", [("timeout", "Limite de passos"), ("gave_up", "Desistência"),
+                                          ("dead", "Derrota"), ("won", "Vitória")])
+def test_extra_outcomes_render_with_label_and_banner(status, label):
+    from dataclasses import replace
+    from src.ui.renderer import END_BANNERS, status_text
+    snap = replace(DemoSimulation().reset(), status=status)
+    assert status_text(snap, running=False)[0] == label
+    assert status in END_BANNERS
+    Renderer().draw(pygame.Surface(MIN_WINDOW), snap, ViewOptions())
+
+
+def test_end_banner_does_not_cover_board_center():
+    from dataclasses import replace
+    snap = replace(DemoSimulation().reset(), status="timeout")
+    plain, ended = pygame.Surface((1280, 780)), pygame.Surface((1280, 780))
+    renderer = Renderer()
+    renderer.draw(plain, DemoSimulation().reset(), ViewOptions())
+    renderer.draw(ended, snap, ViewOptions())
+    center = renderer.layout.board.center
+    assert plain.get_at(center) == ended.get_at(center)

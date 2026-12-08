@@ -123,7 +123,7 @@ class Snapshot:
     score: int = 0
     last_action: Optional[str] = None
     reasoning: str = ""
-    status: str = "running"  # running | won | dead
+    status: str = "running"  # running | won | dead | timeout (limite de passos) | gave_up (desistência)
     cause: Optional[str] = None
 
     @property

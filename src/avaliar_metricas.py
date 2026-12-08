@@ -12,47 +12,66 @@ RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
-from src.agent.agente_hibrido import AgenteHibridoWumpus  # noqa: E402
+from src.agent.estrategia_cautelosa import DetectorCiclos, criar_agente  # noqa: E402
 from src.environment.world import World  # noqa: E402
 from src.main import TRADUZIR_ACAO_PARA_AMBIENTE  # noqa: E402
 from src.ui.view_state import agent_observation  # noqa: E402
 
 
-def executar_lote_experimental(tamanho: int, partidas: int = 100, limite_passos: int = 250) -> Dict[str, float]:
-    vitorias = 0
-    mortes = 0
-    evacuacoes = 0
+def classificar_desfecho(mundo: World, desistiu: bool) -> str:
+    """vitoria | morte | desistencia (ESCALAR sem ouro) | limite (sem desfecho até o limite de passos)."""
+    if mundo.won:
+        return "vitoria"
+    if not mundo.agent.alive:
+        return "morte"
+    return "desistencia" if desistiu else "limite"
+
+
+def executar_lote_experimental(tamanho: int, partidas: int = 100, limite_passos: int = 250,
+                               num_wumpus: int = 1, estrategia: str = "original") -> Dict[str, float]:
+    contagem = {"vitoria": 0, "morte": 0, "desistencia": 0, "limite": 0}
     total_passos = 0
     total_score = 0.0
+    total_ciclos = 0
+    detector = DetectorCiclos()  # apenas mede; não interfere nas decisões
 
     for seed in range(partidas):
-        mundo = World(size=tamanho, num_wumpus=1, seed=seed)
-        agente = AgenteHibridoWumpus(epsilon=0.0)
+        mundo = World(size=tamanho, num_wumpus=num_wumpus, seed=seed)
+        agente = criar_agente(estrategia)
         agente.reiniciar(tamanho=tamanho, posicao_inicial=mundo.agent.pos)
+        detector.reiniciar()
 
         ultimo_info = {"score": 0}
+        desistiu = False
+        # As percepções de cada decisão são as devolvidas pelo step() anterior:
+        # get_percepts() consome os eventos de impacto e grito.
+        percepcoes = mundo.get_percepts()
         while not mundo.done and mundo.agent.steps < limite_passos:
-            obs = agent_observation(mundo.get_state(), mundo.get_percepts())
-            acao_pt = agente.agir(obs)
-            acao_env = TRADUZIR_ACAO_PARA_AMBIENTE[acao_pt]
-            _, _, ultimo_info = mundo.step(acao_env)
+            detector.registrar(agente.kb, mundo.agent.pos)
+            acao_pt = agente.agir(agent_observation(mundo.get_state(), percepcoes))
+            desistiu = acao_pt == "ESCALAR" and not mundo.agent.has_gold
+            percepcoes, _, ultimo_info = mundo.step(TRADUZIR_ACAO_PARA_AMBIENTE[acao_pt])
+            if desistiu:
+                break  # o World não encerra ESCALAR sem ouro; a desistência encerra o episódio
 
         total_passos += mundo.agent.steps
-        total_score += getattr(mundo, "score", ultimo_info.get("score", 0))
+        total_score += ultimo_info.get("score", 0)
+        total_ciclos += detector.total
+        contagem[classificar_desfecho(mundo, desistiu)] += 1
 
-        if mundo.won:
-            vitorias += 1
-        elif not mundo.agent.alive:
-            mortes += 1
-        else:
-            evacuacoes += 1  # Saiu vivo em (0,0) sem ouro por mapa insolúvel ou limite de passos
+    def taxa(chave: str) -> float:
+        return round((contagem[chave] / partidas) * 100, 1)
 
     return {
         "tamanho": tamanho,
         "partidas": partidas,
-        "taxa_vitoria": round((vitorias / partidas) * 100, 1),
-        "taxa_mortes": round((mortes / partidas) * 100, 1),
-        "taxa_evacuacao": round((evacuacoes / partidas) * 100, 1),
+        "num_wumpus": num_wumpus,
+        "estrategia": estrategia,
+        "ciclos": total_ciclos,
+        "taxa_vitoria": taxa("vitoria"),
+        "taxa_mortes": taxa("morte"),
+        "taxa_desistencia": taxa("desistencia"),
+        "taxa_limite": taxa("limite"),
         "media_passos": round(total_passos / partidas, 1),
         "media_score": round(total_score / partidas, 1),
     }
@@ -65,14 +84,14 @@ def gerar_relatorio_e_grafico(resultados: List[Dict[str, float]]) -> None:
     # 1. Salvar tabela Markdown pronta para copiar nos slides
     linhas_md = [
         "# Resultados Experimentais — Agente Híbrido (100 Partidas por Cenário)\n",
-        "| Tabuleiro | Taxa de Vitória (%) | Taxa de Mortes (%) | Evacuação Segura (%) | Média de Passos | Pontuação Média |",
-        "| :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Tabuleiro | Vitória (%) | Mortes (%) | Desistência (%) | Limite de passos (%) | Média de Passos | Pontuação Média |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in resultados:
         n = int(r["tamanho"])
         linhas_md.append(
-            f"| {n}x{n} | {r['taxa_vitoria']}% | {r['taxa_mortes']}% | "
-            f"{r['taxa_evacuacao']}% | {r['media_passos']} | {r['media_score']} |"
+            f"| {n}x{n} | {r['taxa_vitoria']}% | {r['taxa_mortes']}% | {r['taxa_desistencia']}% | "
+            f"{r['taxa_limite']}% | {r['media_passos']} | {r['media_score']} |"
         )
 
     caminho_md = pasta_docs / "resultados_metricas.md"
@@ -82,7 +101,7 @@ def gerar_relatorio_e_grafico(resultados: List[Dict[str, float]]) -> None:
     rotulos = [f"{int(r['tamanho'])}x{int(r['tamanho'])}" for r in resultados]
     vitorias = [r["taxa_vitoria"] for r in resultados]
     mortes = [r["taxa_mortes"] for r in resultados]
-    evacuacoes = [r["taxa_evacuacao"] for r in resultados]
+    sem_desfecho = [r["taxa_desistencia"] + r["taxa_limite"] for r in resultados]
     passos = [r["media_passos"] for r in resultados]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.8), dpi=150)
@@ -90,7 +109,7 @@ def gerar_relatorio_e_grafico(resultados: List[Dict[str, float]]) -> None:
     largura = 0.26
 
     b1 = ax1.bar([i - largura for i in x], vitorias, width=largura, label="Vitória (%)", color="#2e7d32")
-    b2 = ax1.bar(x, evacuacoes, width=largura, label="Evacuação Segura (%)", color="#f9a825")
+    b2 = ax1.bar(x, sem_desfecho, width=largura, label="Desistência / limite de passos (%)", color="#f9a825")
     b3 = ax1.bar([i + largura for i in x], mortes, width=largura, label="Mortes (%)", color="#c62828")
 
     ax1.set_title("Desfecho das Partidas por Dimensão (100 episódios)")
@@ -146,7 +165,8 @@ if __name__ == "__main__":
         resultados_finais.append(res)
         print(
             f"Tabuleiro {dim}x{dim} -> Vitória: {res['taxa_vitoria']}% | "
-            f"Mortes: {res['taxa_mortes']}% | Evacuação: {res['taxa_evacuacao']}% | "
+            f"Mortes: {res['taxa_mortes']}% | Desistência: {res['taxa_desistencia']}% | "
+            f"Limite: {res['taxa_limite']}% | "
             f"Passos médios: {res['media_passos']} | Score médio: {res['media_score']}"
         )
     gerar_relatorio_e_grafico(resultados_finais)
