@@ -29,8 +29,10 @@ def treinar_agente(episodios: int = 3000, tamanho: int = 4) -> AgenteHibridoWump
         agente.reiniciar(tamanho=tamanho, posicao_inicial=mundo.agent.pos)
 
         encerrado = False
+        # Percepções devolvidas pelo step() anterior (get_percepts() consome impacto e grito).
+        percepcoes = mundo.get_percepts()
         while not encerrado and mundo.agent.steps < 150:
-            obs = agent_observation(mundo.get_state(), mundo.get_percepts())
+            obs = agent_observation(mundo.get_state(), percepcoes)
             pos_anterior = mundo.agent.pos
             ouro_anterior = mundo.agent.has_gold
             flechas_anteriores = mundo.agent.arrows

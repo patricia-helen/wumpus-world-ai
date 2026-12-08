@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 
@@ -11,10 +12,12 @@ RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
-from src.agent.agente_hibrido import AgenteHibridoWumpus  # noqa: E402
+from src.agent.estrategia_cautelosa import ESTRATEGIAS_IMPASSE, criar_agente  # noqa: E402
 from src.environment.world import World  # noqa: E402
 from src.ui.renderer import WumpusApp  # noqa: E402
 from src.ui.view_state import Snapshot, agent_observation  # noqa: E402
+
+LIMITE_PASSOS_PADRAO = 250
 
 TRADUZIR_ACAO_PARA_AMBIENTE = {
     "SUBIR": "MOVE_UP",
@@ -36,27 +39,33 @@ class SimulacaoReal:
     label = "AGENTE HÍBRIDO · Lógica + Q-Learning"
     is_mock = False
 
-    def __init__(self, tamanho: int = 4, num_wumpus: int = 1, seed: Optional[int] = None) -> None:
+    def __init__(self, tamanho: int = 4, num_wumpus: int = 1, seed: Optional[int] = None,
+                 max_passos: int = LIMITE_PASSOS_PADRAO, estrategia: str = "original") -> None:
         self.tamanho = tamanho
         self.num_wumpus = num_wumpus
+        self.max_passos = max_passos
         self._seed_base = seed
         self._execucoes = 0
         self.mundo = World(size=tamanho, num_wumpus=num_wumpus, seed=seed)
-        self.agente = AgenteHibridoWumpus(epsilon=0.0)
+        self.agente = criar_agente(estrategia)
+        self._percepcoes: dict = {}
+        # Desfechos que o World não encerra sozinho: "gave_up" (ESCALAR sem ouro) e "timeout".
+        self._desfecho: Optional[str] = None
 
     @property
     def finished(self) -> bool:
-        return self.mundo.done
+        return self.mundo.done or self._desfecho is not None
 
     def reset(self) -> Snapshot:
         seed_atual = None if self._seed_base is None else self._seed_base + self._execucoes
         self._execucoes += 1
         self.mundo = World(size=self.tamanho, num_wumpus=self.num_wumpus, seed=seed_atual)
         self.agente.reiniciar(tamanho=self.tamanho, posicao_inicial=self.mundo.agent.pos)
-        percepcoes = self.mundo.get_percepts()
+        self._desfecho = None
+        self._percepcoes = self.mundo.get_percepts()
         return Snapshot.build(
             self.mundo.get_state(),
-            percepcoes,
+            self._percepcoes,
             self.agente.matriz_conhecimento,
             {"steps": 0, "score": 0},
             None,
@@ -66,20 +75,26 @@ class SimulacaoReal:
     def step(self) -> Snapshot:
         if self.finished:
             raise RuntimeError("Partida encerrada; reinicie a simulação.")
-        percepcoes = self.mundo.get_percepts()
-        # Blindagem: entrega ao agente apenas sensores e seu próprio estado
-        obs = agent_observation(self.mundo.get_state(), percepcoes)
+        # As percepções vêm do step() anterior: chamar get_percepts() de novo
+        # consumiria os eventos de impacto (bump) e grito (scream) antes da decisão.
+        obs = agent_observation(self.mundo.get_state(), self._percepcoes)
         acao_pt = self.agente.agir(obs)
-        acao_ambiente = TRADUZIR_ACAO_PARA_AMBIENTE[acao_pt]
-        proximas_percepcoes, _, info = self.mundo.step(acao_ambiente)
-        return Snapshot.build(
+        desistiu = acao_pt == "ESCALAR" and not self.mundo.agent.has_gold
+        self._percepcoes, _, info = self.mundo.step(TRADUZIR_ACAO_PARA_AMBIENTE[acao_pt])
+        snapshot = Snapshot.build(
             self.mundo.get_state(),
-            proximas_percepcoes,
+            self._percepcoes,
             self.agente.matriz_conhecimento,
             info,
             acao_pt,
             self.agente.ultima_justificativa,
         )
+        if not self.mundo.done:
+            if desistiu:
+                self._desfecho = "gave_up"
+            elif self.mundo.agent.steps >= self.max_passos:
+                self._desfecho = "timeout"
+        return replace(snapshot, status=self._desfecho) if self._desfecho else snapshot
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -88,6 +103,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--wumpus", type=int, default=1, help="Quantidade de Wumpus no mapa")
     parser.add_argument("--seed", type=int, default=None, help="Semente aleatória opcional")
     parser.add_argument("--interval", type=float, default=0.6, help="Segundos entre passos no modo automático")
+    parser.add_argument("--max-steps", type=int, default=LIMITE_PASSOS_PADRAO,
+                        help="Limite de passos por partida (encerra oscilações sem desfecho)")
+    parser.add_argument("--estrategia", choices=ESTRATEGIAS_IMPASSE, default="original",
+                        help="Conduta no impasse lógico: original (fronteira de menor risco + Q) "
+                             "ou cautelosa (sonda com a flecha ou evacua; experimental)")
     parser.add_argument("--demo", action="store_true", help="Executa o roteiro simulado da interface")
     args = parser.parse_args(argv)
 
@@ -98,7 +118,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.ui.demo import DemoSimulation
         fonte = DemoSimulation(size=args.size)
     else:
-        fonte = SimulacaoReal(tamanho=args.size, num_wumpus=args.wumpus, seed=args.seed)
+        fonte = SimulacaoReal(tamanho=args.size, num_wumpus=args.wumpus, seed=args.seed,
+                              max_passos=args.max_steps, estrategia=args.estrategia)
 
     WumpusApp(fonte, step_interval=args.interval).run()
     return 0

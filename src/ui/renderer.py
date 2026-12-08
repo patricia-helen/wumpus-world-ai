@@ -43,6 +43,16 @@ ACTION_LABELS = {
 
 CAUSE_LABELS = {"pit": "caiu em um poço", "wumpus": "devorado pelo Wumpus"}
 
+END_BANNERS = {
+    "won": ("VITÓRIA", "Ouro coletado e agente fora da caverna", Palette.SUCCESS),
+    "dead": ("FIM DE JOGO", "Agente morreu", Palette.DANGER),
+    "timeout": ("LIMITE DE PASSOS", "Partida encerrada sem desfecho", Palette.WARNING),
+    "gave_up": ("DESISTÊNCIA", "Agente saiu sem o ouro: sem caminho seguro", Palette.WARNING),
+}
+
+# A partir deste risco a célula é exibida como perigo confirmado (P! / W!).
+CONFIRMED_RISK = 0.999
+
 # Percepções que pertencem a uma célula (bump e scream são eventos da ação).
 CELL_PERCEPTS = ("breeze", "stench", "glitter")
 
@@ -280,11 +290,9 @@ class Renderer:
         cell = layout.cell
         inset = 6 if cell >= 40 else 4
         rect = self.cell_rect(layout, pos).inflate(-inset, -inset)
-        risk = knowledge.risk_score
 
+        risk, confirmed = risk_display(knowledge)
         uncertain = knowledge.state in (KnowledgeState.POSSIBLE_PIT, KnowledgeState.POSSIBLE_WUMPUS)
-        if risk is not None and not uncertain and risk == 0.0:
-            risk = None  # risco nulo em célula segura/visitada só polui a leitura
         fill = style.fill
         if risk is not None and uncertain:
             fill = lerp_color(CELL_STYLES[KnowledgeState.UNKNOWN].fill, style.fill, 0.35 + 0.65 * risk)
@@ -299,9 +307,11 @@ class Renderer:
         elif knowledge.state == KnowledgeState.SAFE:
             draw_check(surface, center, max(5, cell // 5), style.accent)
         elif knowledge.state == KnowledgeState.POSSIBLE_PIT:
-            draw_text(surface, "P?", big_font, style.accent, center, "center")
+            draw_text(surface, "P!" if confirmed else "P?", big_font, style.accent, center, "center")
         elif knowledge.state == KnowledgeState.POSSIBLE_WUMPUS:
-            draw_text(surface, "W?", big_font, style.accent, center, "center")
+            draw_text(surface, "W!" if confirmed else "W?", big_font, style.accent, center, "center")
+        if confirmed:
+            pygame.draw.rect(surface, style.accent, rect, 2, border_radius=radius)
 
         small = self.fonts.get(max(10, min(14, cell // 7)), bold=True)
         if cell >= 64:
@@ -395,13 +405,12 @@ class Renderer:
                    has_gold=bool(snap.world.get("has_gold")), glow=pulse)
 
     def _draw_end_banner(self, surface: pygame.Surface, board: pygame.Rect, snap: Snapshot) -> None:
-        won = snap.status == "won"
-        title = "VITÓRIA" if won else "FIM DE JOGO"
-        detail = ("Ouro coletado e agente fora da caverna" if won
-                  else f"Agente {CAUSE_LABELS.get(snap.cause or '', 'morreu')}")
-        color = Palette.SUCCESS if won else Palette.DANGER
+        title, detail, color = END_BANNERS.get(snap.status, END_BANNERS["dead"])
+        if snap.status == "dead":
+            detail = f"Agente {CAUSE_LABELS.get(snap.cause or '', 'morreu')}"
+        # Ancorado na base do tabuleiro para não esconder o mapa mental final.
         rect = pygame.Rect(0, 0, min(board.width - 24, 420), 84)
-        rect.center = board.center
+        rect.midbottom = (board.centerx, board.bottom - 12)
         draw_alpha_rect(surface, rect, Palette.BG, 225, radius=14)
         pygame.draw.rect(surface, color, rect, 2, border_radius=14)
         draw_text(surface, title, self.fonts.get(26, bold=True), color, (rect.centerx, rect.y + 26), "center")
@@ -573,11 +582,27 @@ class Renderer:
                 button.draw(surface, self.fonts, mouse_pos)
 
 
+def risk_display(knowledge) -> Tuple[Optional[float], bool]:
+    """Risco a exibir na célula e se o perigo está confirmado.
+
+    Fora dos estados "possível perigo", o risco é nulo (segura/visitada) ou o
+    valor-base "sem evidência" (desconhecida): exibi-lo só polui a leitura.
+    """
+    uncertain = knowledge.state in (KnowledgeState.POSSIBLE_PIT, KnowledgeState.POSSIBLE_WUMPUS)
+    if not uncertain or knowledge.risk_score is None:
+        return None, False
+    return knowledge.risk_score, knowledge.risk_score >= CONFIRMED_RISK
+
+
 def status_text(snap: Snapshot, running: bool) -> Tuple[str, Tuple[int, int, int]]:
     if snap.status == "won":
         return "Vitória", Palette.SUCCESS
     if snap.status == "dead":
         return "Agente morto", Palette.DANGER
+    if snap.status == "timeout":
+        return "Sem desfecho", Palette.WARNING
+    if snap.status == "gave_up":
+        return "Desistência", Palette.WARNING
     if snap.done:
         return "Encerrada", Palette.TEXT_MUTED
     if running:
@@ -590,7 +615,7 @@ def status_text(snap: Snapshot, running: bool) -> Tuple[str, Tuple[int, int, int
 def history_entry(snap: Snapshot) -> str:
     sensed = "".join(short for key, _, short, _ in PERCEPT_STYLES if snap.percepts.get(key))
     r, c = snap.agent_pos
-    return f"{snap.step:03d}  {snap.last_action or '—':<11} ({r},{c})  {sensed}".rstrip()
+    return f"{snap.step:03d}  {snap.last_action or '—':<13} ({r},{c})  {sensed}".rstrip()
 
 
 # ----------------------------------------------------------------------------

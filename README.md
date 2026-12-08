@@ -7,18 +7,20 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
 ## Estrutura do Projeto
 
 - `assets/` — Sprites, ícones e recursos visuais
-- `docs/` — Especificação oficial do trabalho (`especificacao-trabalho.md`), métricas consolidadas (`resultados_metricas.md`) e gráficos (`grafico_desempenho.png`)
+- `docs/` — Métricas consolidadas (`resultados_metricas.md`), gráfico de desempenho (`grafico_desempenho.png`) e GIF de demonstração (`demo_agente.gif`)
 - `src/environment/` — Motor do mundo $N \times N$ (`world.py`), entidades (`entities.py`), geração procedural (`generator.py`) e métricas do ambiente (`metrics.py`)
 - `src/agent/` — Módulo do Agente Híbrido em português:
   - `conhecimento.py` — Base de conhecimento (`BaseConhecimento`), fatos por célula e cálculo de risco
   - `inferencia.py` — Motor de inferência lógica proposicional (`MotorInferencia`) e extração de estado abstrato
   - `busca.py` — Planejamento de rotas seguras e retorno à saída com algoritmo **A\***
   - `agente_hibrido.py` — Controlador principal (`AgenteHibridoWumpus`) integrando escudo lógico, A\* e desempate via Q-Learning
+  - `estrategia_cautelosa.py` — Estratégia de impasse opcional (sonda com a flecha ou evacua, sem entrar em célula não provada segura) e detector de ciclos de movimentação
   - `treinador.py` — Script de treinamento *headless* para geração e atualização da política em `tabela_q.json`
 - `src/ui/` — Interface gráfica responsiva em Pygame (`renderer.py`, `components.py`), contrato de visualização (`view_state.py`) e modo demonstração (`demo.py`)
 - `src/main.py` — Ponto de entrada da aplicação e camada adaptadora entre o agente (PT-BR) e o ambiente/UI
 - `src/avaliar_metricas.py` — Benchmark experimental *headless* (100 partidas por dimensão) com geração de tabela e gráficos em Matplotlib
-- `tests/` — Suíte de 138 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_ui.py`)
+- `src/gerar_gif.py` — Gera o GIF de demonstração (`docs/demo_agente.gif`) a partir de uma partida real
+- `tests/` — Suíte de 289 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_estrategia_cautelosa.py`, `test_integracao.py`, `test_ui.py`)
 - `CONTRACT.md` — Especificação rápida de chamadas e contratos entre Ambiente, Agente e Interface
 
 ## Configuração do Ambiente Local
@@ -41,22 +43,27 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
 - **Executar a interface gráfica com o Agente Híbrido (padrão $4 \times 4$ ou tamanho customizado):**
   `python src/main.py`
   `python src/main.py --size 6`
+  `python src/main.py --size 6 --wumpus 2 --seed 9 --max-steps 250`
+- **Executar com a estratégia de impasse cautelosa (experimental; o padrão é `original`):**
+  `python src/main.py --size 6 --wumpus 2 --estrategia cautelosa`
 - **Executar no modo demonstração guiada:**
   `python src/main.py --demo`
 - **Treinar a Tabela Q do agente (*headless*):**
   `python -m src.agent.treinador`
 - **Gerar métricas experimentais e gráficos (100 partidas em $4 \times 4$, $6 \times 6$ e $8 \times 8$):**
   `python src/avaliar_metricas.py`
-- **Rodar toda a suíte de testes automatizados (138 testes):**
+- **Rodar toda a suíte de testes automatizados (289 testes):**
   `pytest`
 
 ## Resultados Experimentais (100 Partidas por Cenário)
 
-| Tabuleiro | Taxa de Vitória (%) | Taxa de Mortes (%) | Evacuação Segura (%) | Média de Passos | Pontuação Média |
+| Tabuleiro | Taxa de Vitória (%) | Taxa de Mortes (%) | Limite de Passos (%) | Média de Passos | Pontuação Média |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | **4x4** | 64.0% | 0.0% | 36.0% | 98.7 | +861.3 |
 | **6x6** | 41.0% | 1.0% | 58.0% | 153.5 | +451.9 |
 | **8x8** | 30.0% | 2.0% | 68.0% | 180.0 | +250.8 |
+
+*Limite de passos:* partidas encerradas aos 250 passos sem vitória, morte ou desistência (o agente permanece vivo, porém sem progresso). Na revisão final verificou-se que nenhuma dessas partidas corresponde a uma evacuação real.
 
 ![Gráfico de Desempenho do Agente Híbrido](docs/grafico_desempenho.png)
 

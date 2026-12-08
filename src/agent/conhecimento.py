@@ -7,6 +7,13 @@ from typing import Dict, List, Optional, Set, Tuple
 
 Posicao = Tuple[int, int]
 
+DELTA_DISPARO: Dict[str, Posicao] = {
+    "ATIRAR_PARA_CIMA": (-1, 0),
+    "ATIRAR_PARA_BAIXO": (1, 0),
+    "ATIRAR_PARA_ESQUERDA": (0, -1),
+    "ATIRAR_PARA_DIREITA": (0, 1),
+}
+
 
 @dataclass
 class FatoCelula:
@@ -68,15 +75,45 @@ class BaseConhecimento:
 
         self.contagem_visitas[pos] = self.contagem_visitas.get(pos, 0) + 1
 
-        # Se ouviu o grito do Wumpus morrendo, remove suspeitas de Wumpus do mapa mental
+        # Se ouviu o grito, um Wumpus morreu na linha do último disparo
         if percepcoes.get("grito"):
             self.wumpus_abatidos += 1
-            for celula in self.celulas.values():
-                if celula.wumpus_confirmado:
-                    celula.wumpus_confirmado = False
-                    if not celula.poco_confirmado and celula.suspeitas_poco == 0:
-                        celula.segura = True
-                celula.suspeitas_wumpus = 0
+            self._registrar_wumpus_abatido(pos)
+
+    def _registrar_wumpus_abatido(self, pos_atual: Posicao) -> None:
+        """Remove a crença de Wumpus apenas da célula atingida pela flecha.
+
+        A flecha para no primeiro Wumpus vivo, então toda célula da linha de tiro
+        até o abatido está livre de Wumpus vivo. A primeira célula da linha que
+        ainda não era sabidamente segura é, portanto, segura quanto a Wumpus;
+        outros Wumpus (fora da linha ou depois dela) continuam no mapa mental.
+        """
+        disparo = next(
+            ((pos, acao) for _, pos, acao in reversed(self.historico_acoes) if acao in DELTA_DISPARO),
+            None,
+        )
+        if disparo is None:
+            return
+        (linha, coluna), acao = disparo
+        dl, dc = DELTA_DISPARO[acao]
+        while True:
+            linha, coluna = linha + dl, coluna + dc
+            fato = self.celulas.get((linha, coluna))
+            if fato is None:
+                return
+            if fato.visitada or fato.segura is True:
+                continue
+            fato.wumpus_confirmado = False
+            fato.suspeitas_wumpus = 0
+            if not fato.poco_confirmado and fato.suspeitas_poco == 0:
+                fato.segura = True
+            # O fedor registrado ao redor era explicado pelo Wumpus abatido; se houver
+            # outro Wumpus vizinho, o fedor volta a ser percebido na próxima visita.
+            # A percepção da posição atual é posterior ao abate e fica preservada.
+            for vizinho in self.vizinhos_perpendiculares((linha, coluna)):
+                if vizinho != pos_atual:
+                    self.celulas[vizinho].percepcoes.pop("fedor", None)
+            return
 
     def registrar_acao(self, pos: Posicao, acao: str, passo: int) -> None:
         """Fase TELL (ação): registra a decisão executada pelo agente no turno atual."""
