@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ if str(RAIZ) not in sys.path:
 
 from src.agent.estrategia_cautelosa import ESTRATEGIAS_IMPASSE, criar_agente  # noqa: E402
 from src.environment.world import World  # noqa: E402
-from src.ui.match_config import MatchConfig  # noqa: E402
+from src.ui.match_config import MAX_INTERVAL, MIN_INTERVAL, MatchConfig, clamp_interval  # noqa: E402
 from src.ui.renderer import WumpusApp  # noqa: E402
 from src.ui.view_state import Snapshot, agent_observation  # noqa: E402
 
@@ -49,13 +50,13 @@ class SimulacaoReal:
         self.tamanho = tamanho
         self.num_wumpus = num_wumpus
         self.max_passos = max_passos
-        self._seed_base = seed
-        self._execucoes = 0
-        self.mundo = World(size=tamanho, num_wumpus=num_wumpus, seed=seed)
+        # Sem semente informada, sorteia uma concreta: a partida exibida pode ser reproduzida.
+        self.seed_sorteada = seed is None
+        self.current_seed: int = random.randrange(1, 1_000_000) if seed is None else seed
+        self.mundo = World(size=tamanho, num_wumpus=num_wumpus, seed=self.current_seed)
         self.agente = criar_agente(estrategia)
         self.estrategia = estrategia
         self.label = self.ROTULOS[estrategia]
-        self.current_seed: Optional[int] = seed  # semente da partida exibida (reproduzível)
         self._percepcoes: dict = {}
         # Desfechos que o World não encerra sozinho: "gave_up" (ESCALAR sem ouro) e "timeout".
         self._desfecho: Optional[str] = None
@@ -65,10 +66,8 @@ class SimulacaoReal:
         return self.mundo.done or self._desfecho is not None
 
     def reset(self) -> Snapshot:
-        seed_atual = None if self._seed_base is None else self._seed_base + self._execucoes
-        self._execucoes += 1
-        self.current_seed = seed_atual
-        self.mundo = World(size=self.tamanho, num_wumpus=self.num_wumpus, seed=seed_atual)
+        # Reiniciar repete a mesma partida (mesma semente); um mapa novo é escolhido no painel.
+        self.mundo = World(size=self.tamanho, num_wumpus=self.num_wumpus, seed=self.current_seed)
         self.agente.reiniciar(tamanho=self.tamanho, posicao_inicial=self.mundo.agent.pos)
         self._desfecho = None
         self._percepcoes = self.mundo.get_percepts()
@@ -116,8 +115,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Mundo de Wumpus — Agente Inteligente Híbrido")
     parser.add_argument("--size", type=int, default=4, help="Dimensão N do tabuleiro (N >= 4)")
     parser.add_argument("--wumpus", type=int, default=1, help="Quantidade de Wumpus no mapa")
-    parser.add_argument("--seed", type=int, default=None, help="Semente aleatória opcional")
-    parser.add_argument("--interval", type=float, default=0.6, help="Segundos entre passos no modo automático")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Semente do mapa (omitida: sorteada e exibida na interface)")
+    parser.add_argument("--interval", type=float, default=0.6,
+                        help="Velocidade: segundos entre passos no modo automático (0.2 a 2.0)")
     parser.add_argument("--max-steps", type=int, default=LIMITE_PASSOS_PADRAO,
                         help="Limite de passos por partida (encerra oscilações sem desfecho)")
     parser.add_argument("--estrategia", choices=ESTRATEGIAS_IMPASSE, default="original",
@@ -128,6 +129,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.size < 4:
         parser.error("--size deve ser >= 4")
+    intervalo = clamp_interval(args.interval)
+    if intervalo != args.interval:
+        print(f"Aviso: --interval {args.interval} ajustado para {intervalo} (faixa {MIN_INTERVAL} a {MAX_INTERVAL} s).",
+              file=sys.stderr)
+    args.interval = intervalo
 
     if args.demo:
         from src.ui.demo import DemoSimulation

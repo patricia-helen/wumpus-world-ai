@@ -206,7 +206,9 @@ def test_velocidade_escolhida_e_aplicada_na_nova_partida():
 
 def test_semente_digitada_no_painel():
     app, surface = real_app(MatchConfig(seed=None))
-    open_overlay(app, surface)
+    overlay = open_overlay(app, surface)
+    assert overlay.seed_text == str(app.source.current_seed)  # abre com a semente em exibição
+    key(app, pygame.K_DELETE)
     for char in "42":
         key(app, getattr(pygame, f"K_{char}"), char)
     key(app, pygame.K_BACKSPACE)

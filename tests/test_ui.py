@@ -450,7 +450,8 @@ def test_risk_shown_only_for_possible_hazards():
     assert risk_display(KnowledgeCell(KnowledgeState.POSSIBLE_PIT, None)) == (None, False)
 
 
-@pytest.mark.parametrize("status,label", [("timeout", "Sem desfecho"), ("gave_up", "Desistência")])
+@pytest.mark.parametrize("status,label", [("timeout", "Limite de passos"), ("gave_up", "Desistência"),
+                                          ("dead", "Derrota"), ("won", "Vitória")])
 def test_extra_outcomes_render_with_label_and_banner(status, label):
     from dataclasses import replace
     from src.ui.renderer import END_BANNERS, status_text

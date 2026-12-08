@@ -22,34 +22,43 @@ from .components import (
     draw_card, draw_check, draw_dashed_rect, draw_gold, draw_pill, draw_pit, draw_text,
     draw_wumpus, ease_out_cubic, fit_text, lerp, lerp_color, wrap_limited, wrap_text,
 )
-from .match_config import ConfigOverlay, MatchConfig, match_tags
+from .decision import ACTION_DESCRIPTIONS, INFERENCE_COLOR, classify_decision, draw_decision_icon
+from .match_config import (
+    INTERVAL_STEP, MAX_INTERVAL, MIN_INTERVAL, STRATEGY_NAMES, ConfigOverlay, MatchConfig, clamp_interval,
+    format_interval, match_tags,
+)
 from .view_state import KnowledgeState, Position, SimulationSource, Snapshot
 
 WINDOW_TITLE = "Mundo de Wumpus — Agente Inteligente"
 DEFAULT_WINDOW = (1280, 780)
 MIN_WINDOW = (960, 640)
 
-ACTION_LABELS = {
-    "MOVE_UP": "mover para cima",
-    "MOVE_DOWN": "mover para baixo",
-    "MOVE_LEFT": "mover para a esquerda",
-    "MOVE_RIGHT": "mover para a direita",
-    "GRAB": "pegar o ouro",
-    "SHOOT_UP": "atirar para cima",
-    "SHOOT_DOWN": "atirar para baixo",
-    "SHOOT_LEFT": "atirar para a esquerda",
-    "SHOOT_RIGHT": "atirar para a direita",
-    "CLIMB": "sair da caverna",
-}
+# Mantido por compatibilidade: descrições das ações em português e em inglês.
+ACTION_LABELS = ACTION_DESCRIPTIONS
 
 CAUSE_LABELS = {"pit": "caiu em um poço", "wumpus": "devorado pelo Wumpus"}
 
+# Nomes padronizados dos estados da partida (cabeçalho, cartão e aviso final usam os mesmos).
+STATUS_LABELS = {
+    "ready": ("Pronta", Palette.TEXT_MUTED),
+    "running": ("Executando", Palette.ACCENT),
+    "paused": ("Pausada", Palette.WARNING),
+    "ended": ("Encerrada", Palette.TEXT_MUTED),
+    "won": ("Vitória", Palette.SUCCESS),
+    "dead": ("Derrota", Palette.DANGER),
+    "timeout": ("Limite de passos", Palette.WARNING),
+    "gave_up": ("Desistência", Palette.WARNING),
+}
+
 END_BANNERS = {
     "won": ("VITÓRIA", "Ouro coletado e agente fora da caverna", Palette.SUCCESS),
-    "dead": ("FIM DE JOGO", "Agente morreu", Palette.DANGER),
+    "dead": ("DERROTA", "Agente morreu", Palette.DANGER),
     "timeout": ("LIMITE DE PASSOS", "Partida encerrada sem desfecho", Palette.WARNING),
-    "gave_up": ("DESISTÊNCIA", "Agente saiu sem o ouro: sem caminho seguro", Palette.WARNING),
+    "gave_up": ("DESISTÊNCIA", "Agente saiu sem o ouro: nenhum caminho provado seguro", Palette.WARNING),
 }
+# O aviso completo fica visível por alguns segundos e depois vira uma faixa compacta.
+BANNER_FULL_SECONDS = 4.0
+BANNER_FADE_SECONDS = 0.3
 
 # A partir deste risco a célula é exibida como perigo confirmado (P! / W!).
 CONFIRMED_RISK = 0.999
@@ -145,7 +154,8 @@ def compute_panel_layout(panel: pygame.Rect, compact: bool, wanted_reasoning_lin
     controls_h = CARD_PAD + 2 * button_h + 8
     controls = pygame.Rect(panel.x, panel.bottom - controls_h, panel.width, controls_h)
 
-    decision_base = CARD_PAD + (0 if compact else CARD_TITLE) + 24 + 18
+    # ação (24) + tipo de decisão (26) + título da justificativa (18; omitido no modo compacto)
+    decision_base = CARD_PAD + 24 + 26 + (0 if compact else 18)
     history_min = CARD_PAD + CARD_TITLE + HISTORY_MIN_LINES * history_line_h
     free = controls.top - gap - y - gap - history_min - decision_base
     lines = max(1, min(wanted_reasoning_lines, free // line_h))
@@ -176,10 +186,18 @@ class ViewOptions:
     is_mock: bool = False
     step_interval: float = 0.8
     match_tags: Sequence[Tuple[str, Tuple[int, int, int]]] = ()  # resumo da partida no cabeçalho
+    strategy_name: Optional[str] = None   # "Original" / "Cautelosa"; None no modo demonstração
+    seed: Optional[int] = None            # semente reproduzível da partida, quando existir
+    wumpus_count: Optional[int] = None    # quantidade configurada (não revela posições)
+    end_time: Optional[float] = None      # instante (view.time) em que a partida terminou
 
 
 def format_seconds(value: float) -> str:
-    return f"{value:.1f}".replace(".", ",") + " s"
+    return format_interval(value)
+
+
+def format_score(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
 
 
 class Renderer:
@@ -285,7 +303,7 @@ class Renderer:
             self._draw_debug_layer(surface, layout, snap)
         self._draw_agent(surface, layout, snap, view)
         if snap.status != "running":
-            self._draw_end_banner(surface, board, snap)
+            self._draw_end_banner(surface, board, snap, view)
 
     def _cells_surface(self, layout: Layout, snap: Snapshot, view: ViewOptions) -> pygame.Surface:
         """Células desenhadas uma vez por snapshot; só agente, trilha e animações mudam a cada frame."""
@@ -424,18 +442,58 @@ class Renderer:
         draw_agent(surface, center, max(5, layout.cell * 0.22), alive=alive,
                    has_gold=bool(snap.world.get("has_gold")), glow=pulse)
 
-    def _draw_end_banner(self, surface: pygame.Surface, board: pygame.Rect, snap: Snapshot) -> None:
+    def _draw_end_banner(self, surface: pygame.Surface, board: pygame.Rect, snap: Snapshot,
+                         view: Optional[ViewOptions] = None) -> None:
+        view = view or ViewOptions()
         title, detail, color = END_BANNERS.get(snap.status, END_BANNERS["dead"])
         if snap.status == "dead":
             detail = f"Agente {CAUSE_LABELS.get(snap.cause or '', 'morreu')}"
-        # Ancorado na base do tabuleiro para não esconder o mapa mental final.
-        rect = pygame.Rect(0, 0, min(board.width - 24, 420), 84)
+        elif snap.status == "timeout":
+            detail = f"Limite de {snap.step} passos atingido sem desfecho"
+        summary = f"{snap.step} passos · {format_score(snap.score)} pontos"
+        extra = []
+        if view.strategy_name:
+            extra.append(f"Estratégia {view.strategy_name.lower()}")
+        if view.seed is not None:
+            extra.append(f"semente {view.seed}")
+        elapsed = None if view.end_time is None else view.time - view.end_time
+        f = self.fonts
+
+        # Ancorado na base do tabuleiro; depois de alguns segundos vira faixa compacta.
+        if elapsed is not None and elapsed >= BANNER_FULL_SECONDS:
+            text = f"{title} · {summary}"
+            font = f.get(13, bold=True)
+            rect = pygame.Rect(0, 0, min(board.width - 24, font.size(text)[0] + 36), 30)
+            rect.midbottom = (board.centerx, board.bottom - 8)
+            draw_alpha_rect(surface, rect, Palette.BG, 215, radius=15)
+            pygame.draw.rect(surface, color, rect, 1, border_radius=15)
+            draw_text(surface, fit_text(text, font, rect.width - 20), font, color, rect.center, "center")
+            return
+
+        alpha = 1.0 if elapsed is None else ease_out_cubic(elapsed / BANNER_FADE_SECONDS)
+        lines = [(detail, Palette.TEXT, f.get(14))]
+        if snap.status == "won":
+            lines = [(summary, Palette.TEXT, f.get(15, bold=True)), (detail, Palette.TEXT_MUTED, f.get(13))]
+        else:
+            lines.append((summary, Palette.TEXT_MUTED, f.get(13)))
+        if extra:
+            lines.append((" · ".join(extra), Palette.TEXT_MUTED, f.get(12)))
+        height = 50 + 20 * len(lines)
+        rect = pygame.Rect(0, 0, min(board.width - 24, 440), height)
         rect.midbottom = (board.centerx, board.bottom - 12)
-        draw_alpha_rect(surface, rect, Palette.BG, 225, radius=14)
-        pygame.draw.rect(surface, color, rect, 2, border_radius=14)
-        draw_text(surface, title, self.fonts.get(26, bold=True), color, (rect.centerx, rect.y + 26), "center")
-        draw_text(surface, fit_text(detail, self.fonts.get(14), rect.width - 24), self.fonts.get(14),
-                  Palette.TEXT, (rect.centerx, rect.y + 60), "center")
+        layer = pygame.Surface(rect.size, pygame.SRCALPHA)
+        local = layer.get_rect()
+        pygame.draw.rect(layer, (*Palette.BG, 230), local, border_radius=14)
+        pygame.draw.rect(layer, color, local, 2, border_radius=14)
+        title_rect = draw_text(layer, title, f.get(26, bold=True), color, (local.centerx, 26), "center")
+        if snap.status == "won":
+            draw_decision_icon(layer, "check", (title_rect.left - 20, title_rect.centery), 22, color)
+        y = 52
+        for text, text_color, font in lines:
+            draw_text(layer, fit_text(text, font, local.width - 24), font, text_color, (local.centerx, y + 8), "center")
+            y += 20
+        layer.set_alpha(round(255 * alpha))
+        surface.blit(layer, rect.topleft)
 
     # ------------------------------------------------------------------
     # Legenda (quebra em linhas quando a largura não comporta todos os itens)
@@ -486,7 +544,8 @@ class Renderer:
         compact = layout.compact
         body_font = self.fonts.get(13 if compact else 14)
         text_w = layout.panel.width - 28
-        wanted = len(wrap_text(snap.reasoning or "—", body_font, text_w))
+        _, inference, motive = self._decision_lines(snap, body_font, text_w)
+        wanted = min(len(inference), 2) + len(motive)
         pl = compute_panel_layout(layout.panel, compact, min(wanted, 4 if compact else 5))
         self.panel_layout = pl
 
@@ -504,26 +563,36 @@ class Renderer:
         world = snap.world
         label, color = status_text(snap, view.running)
         has_gold = bool(world.get("has_gold"))
-        rows = [
-            ("Estado", label, color),
-            ("Posição", f"({snap.agent_pos[0]}, {snap.agent_pos[1]})", Palette.TEXT),
-            ("Ambiente", f"{snap.size} × {snap.size}", Palette.TEXT),
-            ("Movimentos", str(snap.step), Palette.TEXT),
-            ("Pontuação", str(snap.score), Palette.SUCCESS if snap.score >= 0 else Palette.DANGER),
-            ("Flechas", str(world.get("arrows", 0)), Palette.TEXT),
-            ("Ouro", "Coletado" if has_gold else "Não", Palette.GOLD if has_gold else Palette.TEXT_MUTED),
-            ("Intervalo", format_seconds(view.step_interval), Palette.TEXT),
-        ]
         key_font = f.get(12)
         value_font = f.get(14 if pl.compact else 15, bold=True)
+
+        # 1ª linha: estado ocupa a largura toda (nomes longos não são cortados) + ambiente à direita.
+        cy = inner.y + pl.row_h // 2 - 4
+        ambiente = f"{snap.size} × {snap.size}"
+        if view.wumpus_count is not None:
+            ambiente += f" · {view.wumpus_count} Wumpus"
+        amb_rect = draw_text(surface, ambiente, f.get(12, bold=True), Palette.TEXT_MUTED, (inner.right, cy), "midright")
+        key_rect = draw_text(surface, "Estado", key_font, Palette.TEXT_MUTED, (inner.x, cy), "midleft")
+        draw_text(surface, fit_text(label, value_font, amb_rect.left - key_rect.right - 22), value_font, color,
+                  (key_rect.right + 10, cy), "midleft")
+
+        rows = [
+            ("Posição", f"({snap.agent_pos[0]}, {snap.agent_pos[1]})", Palette.TEXT),
+            ("Passos", str(snap.step), Palette.TEXT),
+            ("Pontuação", format_score(snap.score), Palette.SUCCESS if snap.score >= 0 else Palette.DANGER),
+            ("Flechas", str(world.get("arrows", 0)), Palette.TEXT),
+            ("Ouro", "Coletado" if has_gold else "Não", Palette.GOLD if has_gold else Palette.TEXT_MUTED),
+            ("Velocidade", f"{format_seconds(view.step_interval)}/passo", Palette.TEXT),
+        ]
         col_w = inner.width // 2
-        key_w = max(key_font.size(key)[0] for key, _, _ in rows) + 10
+        key_w = [max(key_font.size(k)[0] for k, _, _ in rows[c::2]) + 10 for c in (0, 1)]
         for i, (key, value, value_color) in enumerate(rows):
-            cx = inner.x + (i % 2) * col_w
-            cy = inner.y + (i // 2) * pl.row_h + pl.row_h // 2 - 4
+            col = i % 2
+            cx = inner.x + col * col_w
+            cy = inner.y + (i // 2 + 1) * pl.row_h + pl.row_h // 2 - 4
             draw_text(surface, key, key_font, Palette.TEXT_MUTED, (cx, cy), "midleft")
-            draw_text(surface, fit_text(value, value_font, col_w - key_w - 6), value_font,
-                      value_color, (cx + key_w, cy), "midleft")
+            draw_text(surface, fit_text(value, value_font, col_w - key_w[col] - 6), value_font,
+                      value_color, (cx + key_w[col], cy), "midleft")
         if pl.compact:
             y = inner.y + 4 * pl.row_h + 4
             pygame.draw.line(surface, Palette.BORDER, (inner.x, y - 2), (inner.right, y - 2))
@@ -544,21 +613,60 @@ class Renderer:
             draw_text(surface, fit_text(name, font, chip_w - 6), font,
                       chip_color if on else Palette.TEXT_DIM, chip.center, "center")
 
+    def _decision_lines(self, snap: Snapshot, font: pygame.font.Font, width: int):
+        decision = classify_decision(snap.last_action, snap.reasoning or "", bool(snap.world.get("has_gold")))
+        inference = wrap_text(decision.inference, font, width - 12) if decision.inference else []
+        motive = wrap_text(decision.motive, font, width)
+        return decision, inference, motive
+
     def _draw_decision_card(self, surface: pygame.Surface, pl: PanelLayout, snap: Snapshot,
                             view: ViewOptions, body_font: pygame.font.Font) -> None:
         f = self.fonts
-        inner = draw_card(surface, pl.decision, f, None if pl.compact else "Última ação")
+        inner = draw_card(surface, pl.decision, f)
+        decision, inference, motive = self._decision_lines(snap, body_font, inner.width)
+
+        # Ação executada (nome real do agente) + descrição em linguagem natural.
         action = snap.last_action or "—"
-        a_rect = draw_text(surface, action, f.get(16 if pl.compact else 17, bold=True, mono=True),
-                           Palette.ACCENT, inner.topleft)
+        a_rect = draw_text(surface, fit_text(action, f.get(16, bold=True, mono=True), inner.width),
+                           f.get(16, bold=True, mono=True), Palette.ACCENT, (inner.x, inner.y))
         if snap.last_action:
-            draw_text(surface, fit_text(ACTION_LABELS.get(action, ""), f.get(13), inner.right - a_rect.right - 10),
+            draw_text(surface, fit_text(ACTION_DESCRIPTIONS.get(action, ""), f.get(13), inner.right - a_rect.right - 10),
                       f.get(13), Palette.TEXT_MUTED, (a_rect.right + 10, a_rect.centery), "midleft")
-        ry = inner.y + 26
-        title = "Justificativa (roteiro simulado)" if view.is_mock else "Justificativa da IA"
-        draw_text(surface, title.upper(), f.get(11, bold=True), Palette.TEXT_DIM, (inner.x, ry))
-        ry += 18
-        for line in wrap_limited(snap.reasoning or "—", body_font, inner.width, pl.reasoning_lines):
+
+        # Tipo da decisão: ícone e cor discretos.
+        chip_font = f.get(12, bold=True)
+        chip = pygame.Rect(inner.x, inner.y + 26, chip_font.size(decision.title)[0] + 36, 22)
+        draw_alpha_rect(surface, chip, decision.color, 38, radius=11)
+        pygame.draw.rect(surface, decision.color, chip, 1, border_radius=11)
+        draw_decision_icon(surface, decision.icon, (chip.x + 13, chip.centery), 11, decision.color)
+        draw_text(surface, decision.title, chip_font, decision.color, (chip.x + 25, chip.centery), "midleft")
+        if inference:
+            inf = pygame.Rect(chip.right + 8, chip.y, chip_font.size("Inferência")[0] + 34, 22)
+            if inf.right <= inner.right:
+                draw_alpha_rect(surface, inf, INFERENCE_COLOR, 38, radius=11)
+                pygame.draw.rect(surface, INFERENCE_COLOR, inf, 1, border_radius=11)
+                draw_decision_icon(surface, "bulb", (inf.x + 13, inf.centery), 11, INFERENCE_COLOR)
+                draw_text(surface, "Inferência", chip_font, INFERENCE_COLOR, (inf.x + 25, inf.centery), "midleft")
+
+        ry = inner.y + 52
+        if not pl.compact:
+            title = "Justificativa (roteiro simulado)" if view.is_mock else "Justificativa da IA"
+            draw_text(surface, title.upper(), f.get(11, bold=True), Palette.TEXT_DIM, (inner.x, ry))
+            ry += 18
+        budget = pl.reasoning_lines
+        # A dedução lógica vem primeiro, destacada; o motivo da ação recebe ao menos uma linha
+        # (duas quando o espaço é curto, para a justificativa não sumir).
+        inf_max = 1 if budget <= 3 else 2
+        inf_lines = inference[: max(0, min(len(inference), budget - 1, inf_max))]
+        if inference and len(inf_lines) < len(inference) and inf_lines:
+            inf_lines[-1] = fit_text(inf_lines[-1] + " …", body_font, inner.width - 12)
+        if inf_lines:
+            bar = pygame.Rect(inner.x, ry + 2, 3, len(inf_lines) * pl.line_h - 4)
+            pygame.draw.rect(surface, INFERENCE_COLOR, bar, border_radius=2)
+            for line in inf_lines:
+                draw_text(surface, line, body_font, lerp_color(INFERENCE_COLOR, Palette.TEXT, 0.35), (inner.x + 12, ry))
+                ry += pl.line_h
+        for line in wrap_limited(decision.motive, body_font, inner.width, max(1, budget - len(inf_lines))):
             draw_text(surface, line, body_font, Palette.TEXT, (inner.x, ry))
             ry += pl.line_h
 
@@ -614,28 +722,24 @@ def risk_display(knowledge) -> Tuple[Optional[float], bool]:
     return knowledge.risk_score, knowledge.risk_score >= CONFIRMED_RISK
 
 
+END_STATUSES = ("won", "dead", "timeout", "gave_up")
+
+
 def status_text(snap: Snapshot, running: bool) -> Tuple[str, Tuple[int, int, int]]:
-    if snap.status == "won":
-        return "Vitória", Palette.SUCCESS
-    if snap.status == "dead":
-        return "Agente morto", Palette.DANGER
-    if snap.status == "timeout":
-        return "Sem desfecho", Palette.WARNING
-    if snap.status == "gave_up":
-        return "Desistência", Palette.WARNING
+    # Snapshot.status vale "running" durante a partida: o estado exibido depende do app.
+    if snap.status in END_STATUSES:
+        return STATUS_LABELS[snap.status]
     if snap.done:
-        return "Encerrada", Palette.TEXT_MUTED
+        return STATUS_LABELS["ended"]
     if running:
-        return "Executando", Palette.ACCENT
-    if snap.step == 0:
-        return "Pronta", Palette.TEXT_MUTED
-    return "Pausada", Palette.WARNING
+        return STATUS_LABELS["running"]
+    return STATUS_LABELS["ready" if snap.step == 0 else "paused"]
 
 
 def history_entry(snap: Snapshot) -> str:
     sensed = "".join(short for key, _, short, _ in PERCEPT_STYLES if snap.percepts.get(key))
     r, c = snap.agent_pos
-    return f"{snap.step:03d}  {snap.last_action or '—':<13} ({r},{c})  {sensed}".rstrip()
+    return f"{snap.step:03d}  {snap.last_action or '—':<20} ({r},{c})  {sensed}".rstrip()
 
 
 # ----------------------------------------------------------------------------
@@ -646,7 +750,8 @@ class WumpusApp:
     """Loop principal: eventos, temporização e acúmulo do histórico da partida."""
 
     MOVE_DURATION = 0.25
-    MIN_INTERVAL, MAX_INTERVAL = 0.2, 2.0
+    # Limites de velocidade vêm de match_config (fonte única, também usada pelo painel).
+    MIN_INTERVAL, MAX_INTERVAL = MIN_INTERVAL, MAX_INTERVAL
     MAX_FRAME_DT = 0.1  # evita saltos de animação após a janela ficar bloqueada (ex.: arrasto)
 
     KEYMAP = {
@@ -679,7 +784,8 @@ class WumpusApp:
         """
         self.source = source
         self.window_size = window_size
-        self.step_interval = step_interval
+        # Intervalos fora da faixa (ex.: --interval 0.05) são ajustados ao limite mais próximo.
+        self.step_interval = step_interval = clamp_interval(step_interval)
         self.config = config
         self.source_factory = source_factory
         self.config_overlay: Optional[ConfigOverlay] = None
@@ -711,7 +817,12 @@ class WumpusApp:
         self.view.agent_progress = 1.0
         self.view.running = False
         self._accumulator = 0.0
-        self.view.match_tags = match_tags(self.config, getattr(self.source, "current_seed", None))
+        seed = getattr(self.source, "current_seed", None)
+        self.view.match_tags = match_tags(self.config, seed)
+        self.view.seed = seed
+        self.view.strategy_name = STRATEGY_NAMES.get(self.config.strategy) if self.config else None
+        self.view.wumpus_count = self.config.wumpus if self.config else None
+        self.view.end_time = None
         self._record_observation(snap)
         return snap
 
@@ -728,8 +839,10 @@ class WumpusApp:
         assert self.config is not None
         self.view.running = False
         self._accumulator = 0.0
+        # O painel abre com a semente da partida em exibição: "Iniciar" a reproduz.
+        seed = getattr(self.source, "current_seed", None)
         current = MatchConfig(self.config.size, self.config.wumpus, self.config.strategy,
-                              self.step_interval, self.config.seed)
+                              self.step_interval, self.config.seed if seed is None else seed)
         self.config_overlay = ConfigOverlay(current, self.renderer.fonts)
 
     def close_config(self) -> None:
@@ -792,6 +905,8 @@ class WumpusApp:
         self.view.history_scroll = 0
         if self.finished:
             self.view.running = False
+            if self.view.end_time is None:
+                self.view.end_time = self.view.time
         return True
 
     def scroll_history(self, delta: int) -> None:
@@ -813,9 +928,9 @@ class WumpusApp:
         elif action == "configure":
             self.open_config()
         elif action == "faster":
-            self.step_interval = max(self.MIN_INTERVAL, round(self.step_interval - 0.2, 2))
+            self.step_interval = clamp_interval(self.step_interval - INTERVAL_STEP)
         elif action == "slower":
-            self.step_interval = min(self.MAX_INTERVAL, round(self.step_interval + 0.2, 2))
+            self.step_interval = clamp_interval(self.step_interval + INTERVAL_STEP)
         elif action == "history_older":
             self.scroll_history(max(1, self.renderer.history_capacity - 1))
         elif action == "history_newer":
