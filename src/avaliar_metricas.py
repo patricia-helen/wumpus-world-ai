@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import matplotlib.pyplot as plt
 
@@ -77,96 +77,131 @@ def executar_lote_experimental(tamanho: int, partidas: int = 100, limite_passos:
     }
 
 
-def gerar_relatorio_e_grafico(resultados: List[Dict[str, float]]) -> None:
-    pasta_docs = RAIZ / "docs"
-    pasta_docs.mkdir(exist_ok=True)
+CENARIOS = [(4, 1), (6, 1), (6, 2), (8, 1)]
+ESTRATEGIAS = ("original", "cautelosa")
+NOME_ESTRATEGIA = {"original": "Original (padrão)", "cautelosa": "Cautelosa (opcional)"}
+PARTIDAS, LIMITE_PASSOS = 100, 250
 
-    # 1. Salvar tabela Markdown pronta para copiar nos slides
-    linhas_md = [
-        "# Resultados Experimentais — Agente Híbrido (100 Partidas por Cenário)\n",
-        "| Tabuleiro | Vitória (%) | Mortes (%) | Desistência (%) | Limite de passos (%) | Média de Passos | Pontuação Média |",
-        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+# Cores de desfecho (status): verde e vermelho nunca adjacentes na barra empilhada;
+# cada segmento leva o percentual escrito e há legenda, então a cor nunca atua sozinha.
+DESFECHOS = (
+    ("taxa_vitoria", "Vitória", "#0aac23", "#ffffff"),
+    ("taxa_desistencia", "Desistência real", "#fbb315", "#0b0b0b"),
+    ("taxa_limite", "Limite de passos", "#9e9e9e", "#0b0b0b"),
+    ("taxa_mortes", "Morte", "#dc3c3d", "#ffffff"),
+)
+
+
+def rotulo_cenario(r: Dict[str, float]) -> str:
+    n, w = int(r["tamanho"]), int(r["num_wumpus"])
+    return f"{n}x{n} · {w} Wumpus"
+
+
+def gerar_tabela_markdown(resultados: List[Dict[str, float]], partidas: int = PARTIDAS,
+                          limite_passos: int = LIMITE_PASSOS) -> str:
+    linhas = [
+        f"# Resultados Experimentais — Agente Híbrido ({partidas} partidas por cenário)\n",
+        f"Sementes 0 a {partidas - 1} (as mesmas em todos os cenários e estratégias), limite de "
+        f"{limite_passos} passos por partida. Gerado por `python src/avaliar_metricas.py`.\n",
+        "| Estratégia | Tabuleiro | Wumpus | Vitórias (%) | Mortes (%) | Desistências reais (%) | "
+        "Limite de passos (%) | Média de passos | Pontuação média |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in resultados:
         n = int(r["tamanho"])
-        linhas_md.append(
-            f"| {n}x{n} | {r['taxa_vitoria']}% | {r['taxa_mortes']}% | {r['taxa_desistencia']}% | "
-            f"{r['taxa_limite']}% | {r['media_passos']} | {r['media_score']} |"
+        linhas.append(
+            f"| {NOME_ESTRATEGIA[str(r['estrategia'])]} | {n}x{n} | {int(r['num_wumpus'])} | "
+            f"{r['taxa_vitoria']}% | {r['taxa_mortes']}% | {r['taxa_desistencia']}% | {r['taxa_limite']}% | "
+            f"{r['media_passos']} | {r['media_score']} |"
         )
+    linhas += [
+        "",
+        "**Definições dos desfechos**",
+        "",
+        "- **Vitória:** o agente pegou o ouro e escalou na casa inicial.",
+        "- **Morte:** o agente entrou em um poço ou na casa de um Wumpus vivo.",
+        "- **Desistência real:** o agente escalou na casa inicial **sem** o ouro, por não haver caminho "
+        "provado seguro. Não é vitória.",
+        f"- **Limite de passos:** a partida chegou a {limite_passos} passos sem vitória, morte ou desistência "
+        "(o agente oscilou sem progresso). Não é evacuação segura.",
+        "",
+        "A estratégia **original** é a padrão da aplicação; a **cautelosa** é uma alternativa opcional "
+        "(`--estrategia cautelosa` ou painel Configurar).",
+    ]
+    return "\n".join(linhas) + "\n"
 
-    caminho_md = pasta_docs / "resultados_metricas.md"
-    caminho_md.write_text("\n".join(linhas_md) + "\n", encoding="utf-8")
 
-    # 2. Gerar gráfico comparativo para apresentação
-    rotulos = [f"{int(r['tamanho'])}x{int(r['tamanho'])}" for r in resultados]
-    vitorias = [r["taxa_vitoria"] for r in resultados]
-    mortes = [r["taxa_mortes"] for r in resultados]
-    sem_desfecho = [r["taxa_desistencia"] + r["taxa_limite"] for r in resultados]
-    passos = [r["media_passos"] for r in resultados]
+def gerar_grafico(resultados: List[Dict[str, float]], caminho_png: Path, partidas: int = PARTIDAS) -> None:
+    linhas = [r for e in ESTRATEGIAS for r in resultados if r["estrategia"] == e]
+    rotulos = [f"{NOME_ESTRATEGIA[str(r['estrategia'])].split()[0]} · {rotulo_cenario(r)}" for r in linhas]
+    y = list(range(len(linhas)))[::-1]
+    tinta, tinta_sec, grade = "#191919", "#666666", "#e7e7e7"
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.8), dpi=150)
-    x = range(len(rotulos))
-    largura = 0.26
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 0.62 * len(linhas) + 2.2), dpi=150,
+                                   gridspec_kw={"width_ratios": [2.3, 1]}, sharey=True)
+    fig.patch.set_facecolor("#ffffff")
+    esquerda = [0.0] * len(linhas)
+    for chave, nome, cor, cor_texto in DESFECHOS:
+        valores = [float(r[chave]) for r in linhas]
+        ax1.barh(y, valores, left=esquerda, height=0.62, color=cor, edgecolor="#ffffff", linewidth=2, label=nome)
+        for yi, x0, v in zip(y, esquerda, valores):
+            if v >= 7:
+                ax1.text(x0 + v / 2, yi, f"{v:.0f}%", ha="center", va="center", fontsize=8.5, color=cor_texto)
+        esquerda = [a + b for a, b in zip(esquerda, valores)]
+    ax1.set_xlim(0, 100)
+    ax1.set_xlabel("Partidas (%)", color=tinta_sec)
+    ax1.set_title(f"Desfecho das partidas ({partidas} por cenário)", color=tinta, loc="left", fontsize=11)
+    ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4, frameon=False, fontsize=9)
 
-    b1 = ax1.bar([i - largura for i in x], vitorias, width=largura, label="Vitória (%)", color="#2e7d32")
-    b2 = ax1.bar(x, sem_desfecho, width=largura, label="Desistência / limite de passos (%)", color="#f9a825")
-    b3 = ax1.bar([i + largura for i in x], mortes, width=largura, label="Mortes (%)", color="#c62828")
+    passos = [float(r["media_passos"]) for r in linhas]
+    ax2.barh(y, passos, height=0.62, color="#2a78d6")
+    for yi, v in zip(y, passos):
+        ax2.text(v + 3, yi, f"{v:.1f}", va="center", fontsize=8.5, color=tinta)
+    ax2.set_xlim(0, max(passos) * 1.2)
+    ax2.set_xlabel("Passos", color=tinta_sec)
+    ax2.set_title("Média de passos por partida", color=tinta, loc="left", fontsize=11)
 
-    ax1.set_title("Desfecho das Partidas por Dimensão (100 episódios)")
-    ax1.set_xticks(list(x))
-    ax1.set_xticklabels(rotulos)
-    ax1.set_ylabel("Percentual (%)")
-    ax1.set_ylim(0, 112)
-    ax1.grid(axis="y", linestyle="--", alpha=0.4)
-    ax1.legend(loc="upper right", fontsize=8.5)
-
-    for barras in (b1, b2, b3):
-        for barra in barras:
-            h = barra.get_height()
-            ax1.annotate(
-                f"{h:.0f}%",
-                xy=(barra.get_x() + barra.get_width() / 2, h),
-                xytext=(0, 3),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
-            )
-
-    bp = ax2.bar(rotulos, passos, width=0.45, color="#1565c0")
-    ax2.set_title("Média de Passos até Encerrar o Episódio")
-    ax2.set_ylabel("Passos médios")
-    ax2.set_ylim(0, max(passos) * 1.22)
-    ax2.grid(axis="y", linestyle="--", alpha=0.4)
-
-    for barra in bp:
-        h = barra.get_height()
-        ax2.annotate(
-            f"{h:.1f}",
-            xy=(barra.get_x() + barra.get_width() / 2, h),
-            xytext=(0, 3),
-            textcoords="offset points",
-            ha="center",
-            fontsize=9,
-            fontweight="bold",
-        )
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(rotulos, fontsize=9, color=tinta)
+    for ax in (ax1, ax2):
+        ax.grid(axis="x", color=grade, linewidth=0.8)
+        ax.set_axisbelow(True)
+        for lado in ("top", "right", "left"):
+            ax.spines[lado].set_visible(False)
+        ax.spines["bottom"].set_color("#c2c2c2")
+        ax.tick_params(colors=tinta_sec, length=0)
+    # Separador visual entre as duas estratégias
+    meio = len(linhas) / 2 - 0.5
+    for ax in (ax1, ax2):
+        ax.axhline(meio, color="#c2c2c2", linewidth=0.8, linestyle="--")
 
     plt.tight_layout()
+    fig.savefig(caminho_png, facecolor=fig.get_facecolor())
+    plt.close(fig)
+
+
+def gerar_relatorio_e_grafico(resultados: List[Dict[str, float]], pasta: Optional[Path] = None) -> None:
+    pasta_docs = pasta or RAIZ / "docs"
+    pasta_docs.mkdir(exist_ok=True)
+    caminho_md = pasta_docs / "resultados_metricas.md"
+    caminho_md.write_text(gerar_tabela_markdown(resultados), encoding="utf-8")
     caminho_png = pasta_docs / "grafico_desempenho.png"
-    plt.savefig(caminho_png)
+    gerar_grafico(resultados, caminho_png)
     print(f"\nRelatório salvo em: {caminho_md}")
     print(f"Gráfico salvo em:   {caminho_png}\n")
 
 
 if __name__ == "__main__":
-    cenarios = [4, 6, 8]
     resultados_finais = []
-    for dim in cenarios:
-        res = executar_lote_experimental(tamanho=dim, partidas=100)
-        resultados_finais.append(res)
-        print(
-            f"Tabuleiro {dim}x{dim} -> Vitória: {res['taxa_vitoria']}% | "
-            f"Mortes: {res['taxa_mortes']}% | Desistência: {res['taxa_desistencia']}% | "
-            f"Limite: {res['taxa_limite']}% | "
-            f"Passos médios: {res['media_passos']} | Score médio: {res['media_score']}"
-        )
+    for estrategia in ESTRATEGIAS:
+        for dim, num_wumpus in CENARIOS:
+            res = executar_lote_experimental(tamanho=dim, partidas=PARTIDAS, limite_passos=LIMITE_PASSOS,
+                                             num_wumpus=num_wumpus, estrategia=estrategia)
+            resultados_finais.append(res)
+            print(
+                f"{estrategia:<9} {rotulo_cenario(res)} -> Vitória: {res['taxa_vitoria']}% | "
+                f"Mortes: {res['taxa_mortes']}% | Desistência: {res['taxa_desistencia']}% | "
+                f"Limite: {res['taxa_limite']}% | Passos médios: {res['media_passos']} | "
+                f"Score médio: {res['media_score']}"
+            )
     gerar_relatorio_e_grafico(resultados_finais)

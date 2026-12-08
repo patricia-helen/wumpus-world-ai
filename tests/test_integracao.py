@@ -410,3 +410,27 @@ def test_nenhuma_crenca_contradiz_o_mapa_em_partidas_com_abate(tamanho, num_wump
     for seed in sementes:
         sim = SimulacaoReal(tamanho=tamanho, num_wumpus=num_wumpus, seed=seed, estrategia=estrategia)
         assert auditar(sim) == set(), (tamanho, num_wumpus, seed)
+
+
+# --------------------------------------------------------------------------
+# Relatório de métricas: estratégia identificada e desfechos corretos
+# --------------------------------------------------------------------------
+
+def test_relatorio_identifica_estrategia_e_nao_chama_limite_de_evacuacao(tmp_path):
+    from src.avaliar_metricas import gerar_relatorio_e_grafico, gerar_tabela_markdown
+
+    resultados = [executar_lote_experimental(tamanho=4, partidas=6, limite_passos=80, estrategia=e)
+                  for e in ("original", "cautelosa")]
+    tabela = gerar_tabela_markdown(resultados, partidas=6, limite_passos=80)
+    assert "Original (padrão)" in tabela and "Cautelosa (opcional)" in tabela
+    for coluna in ("Vitórias", "Mortes", "Desistências reais", "Limite de passos", "Média de passos",
+                   "Pontuação média"):
+        assert coluna in tabela
+    assert "Evacuação" not in tabela and "evacuação segura" in tabela.lower()  # citada só como "não é"
+    linhas = [linha for linha in tabela.splitlines() if linha.startswith("| Original") or linha.startswith("| Cautelosa")]
+    assert len(linhas) == 2
+
+    gerar_relatorio_e_grafico(resultados, pasta=tmp_path)
+    gravado = (tmp_path / "resultados_metricas.md").read_text(encoding="utf-8")
+    assert "Original (padrão)" in gravado and "Cautelosa (opcional)" in gravado and "Evacuação" not in gravado
+    assert (tmp_path / "grafico_desempenho.png").stat().st_size > 10_000

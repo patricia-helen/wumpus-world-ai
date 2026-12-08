@@ -20,7 +20,7 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
 - `src/main.py` — Ponto de entrada da aplicação e camada adaptadora entre o agente (PT-BR) e o ambiente/UI
 - `src/avaliar_metricas.py` — Benchmark experimental *headless* (100 partidas por dimensão) com geração de tabela e gráficos em Matplotlib
 - `src/gerar_gif.py` — Gera o GIF de demonstração (`docs/demo_agente.gif`) a partir de uma partida real
-- `tests/` — Suíte de 413 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_estrategia_cautelosa.py`, `test_integracao.py`, `test_ui.py`, `test_ui_apresentacao.py`, `test_ui_config.py`)
+- `tests/` — Suíte de 414 testes automatizados com `pytest` (`test_agente.py`, `test_environment.py`, `test_estrategia_cautelosa.py`, `test_integracao.py`, `test_ui.py`, `test_ui_apresentacao.py`, `test_ui_config.py`)
 - `CONTRACT.md` — Especificação rápida de chamadas e contratos entre Ambiente, Agente e Interface
 
 ## Configuração do Ambiente Local
@@ -55,18 +55,27 @@ Implementação de um agente inteligente híbrido baseado em conhecimento, infer
   `python -m src.agent.treinador`
 - **Gerar métricas experimentais e gráficos (100 partidas em $4 \times 4$, $6 \times 6$ e $8 \times 8$):**
   `python src/avaliar_metricas.py`
-- **Rodar toda a suíte de testes automatizados (413 testes):**
+- **Rodar toda a suíte de testes automatizados (414 testes):**
   `pytest`
 
 ## Resultados Experimentais (100 Partidas por Cenário)
 
-| Tabuleiro | Taxa de Vitória (%) | Taxa de Mortes (%) | Limite de Passos (%) | Média de Passos | Pontuação Média |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| **4x4** | 64.0% | 0.0% | 36.0% | 98.7 | +861.3 |
-| **6x6** | 41.0% | 1.0% | 58.0% | 153.5 | +451.9 |
-| **8x8** | 30.0% | 2.0% | 68.0% | 180.0 | +250.8 |
+Sementes 0 a 99 (as mesmas para todos os cenários e estratégias) e limite de 250 passos por partida. Para regenerar: `python src/avaliar_metricas.py` (atualiza `docs/resultados_metricas.md` e `docs/grafico_desempenho.png`).
 
-*Limite de passos:* partidas encerradas aos 250 passos sem vitória, morte ou desistência (o agente permanece vivo, porém sem progresso). Na revisão final verificou-se que nenhuma dessas partidas corresponde a uma evacuação real.
+| Estratégia | Tabuleiro | Wumpus | Vitórias | Mortes | Desistências reais | Limite de passos | Média de passos | Pontuação média |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Original (padrão) | 4x4 | 1 | 64% | 0% | 0% | 36% | 98.7 | 861.3 |
+| Original (padrão) | 6x6 | 1 | 41% | 1% | 0% | 58% | 153.6 | 451.8 |
+| Original (padrão) | 6x6 | 2 | 34% | 0% | 0% | 66% | 170.9 | 339.1 |
+| Original (padrão) | 8x8 | 1 | 30% | 2% | 0% | 68% | 180.0 | 250.8 |
+| Cautelosa (opcional) | 4x4 | 1 | 65% | 0% | 35% | 0% | 12.3 | 962.7 |
+| Cautelosa (opcional) | 6x6 | 1 | 45% | 0% | 55% | 0% | 18.0 | 657.0 |
+| Cautelosa (opcional) | 6x6 | 2 | 42% | 0% | 58% | 0% | 17.8 | 612.2 |
+| Cautelosa (opcional) | 8x8 | 1 | 29% | 0% | 71% | 0% | 21.7 | 413.3 |
+
+- **Desistência real:** o agente escala na casa inicial sem o ouro por não haver caminho provado seguro — não é vitória.
+- **Limite de passos:** a partida chega a 250 passos sem vitória, morte ou desistência (o agente oscila sem progresso) — não é evacuação segura.
+- A estratégia **original** é a padrão; a **cautelosa** é opcional (`--estrategia cautelosa` ou painel **Configurar**).
 
 ![Gráfico de Desempenho do Agente Híbrido](docs/grafico_desempenho.png)
 
